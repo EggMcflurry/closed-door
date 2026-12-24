@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Only our own files may run; the page may talk only to the relay. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src wss://closed-door.nordstrom001.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; connect-src wss://closed-door.nordstrom001.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
   <title>closed-door</title>
@@ -13,39 +13,45 @@
   <!-- Home Screen app (iPhone: Safari → Share → Add to Home Screen) -->
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <meta name="theme-color" content="#0a0d0a">
+  <meta name="theme-color" content="#2c2c2c">
   <meta name="apple-mobile-web-app-title" content="closed-door">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
+<div class="window">
+  <!-- Ubuntu-style title bar -->
+  <header class="titlebar">
+    <span class="title" id="win-title">guest@closed-door: ~</span>
+    <span class="winbtns" aria-hidden="true"><i></i><i></i><i class="close"></i></span>
+  </header>
+
   <!-- ============ not signed in ============ -->
   <main id="welcome" hidden>
-    <pre class="banner" aria-hidden="true">┌─┐┬  ┌─┐┌─┐┌─┐┌┬┐   ┌┬┐┌─┐┌─┐┬─┐
-│  │  │ │└─┐├┤  ││ ── │││ ││ │├┬┘
-└─┘┴─┘└─┘└─┘└─┘─┴┘   ─┴┘└─┘└─┘┴└─</pre>
     <h1 class="sr-only">closed-door</h1>
-    <p class="dim">end-to-end encrypted chat. your keys are made in this browser and never leave it.</p>
+    <p class="cmd"><span class="u">guest@closed-door</span>:<span class="p">~</span>$ cat welcome.txt</p>
+    <p>closed-door: end-to-end encrypted chat.</p>
+    <p class="dim">your keys are made in this browser and never leave it.</p>
 
-    <section class="box">
-      <h2>&gt; create account</h2>
+    <section class="block">
+      <h2>create account</h2>
       <form id="register-form" class="row">
         <label for="reg-name" class="prompt">username:</label>
         <input id="reg-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20"
-               pattern="[a-z0-9_]{3,20}" placeholder="3-20 chars: a-z 0-9 _" required>
+               pattern="[a-z0-9_]{3,20}" placeholder="3-20 chars: a-z 0-9 _" required enterkeyhint="go">
         <button type="submit">[ create ]</button>
       </form>
       <p class="dim small">no password. your browser holds a private key; that key is your login.</p>
     </section>
 
-    <section class="box">
-      <h2>&gt; restore from backup</h2>
+    <section class="block">
+      <h2>restore from backup</h2>
       <form id="restore-form" class="stack">
         <input id="restore-file" type="file" accept=".json,application/json" required aria-label="backup file">
         <div class="row">
           <label for="restore-pass" class="prompt">passphrase:</label>
-          <input id="restore-pass" type="password" autocomplete="off" required>
+          <input id="restore-pass" type="password" autocomplete="off" required enterkeyhint="go">
           <button type="submit">[ restore ]</button>
         </div>
       </form>
@@ -53,9 +59,9 @@
 
     <p id="welcome-error" class="err" role="alert"></p>
 
-    <section class="facts dim small">
-      <h2>&gt; cat /etc/threat-model</h2>
-      <ul>
+    <section class="block facts small">
+      <h2>cat /etc/threat-model</h2>
+      <ul class="dim">
         <li>the relay sees usernames, who is in contact with whom, and when. never message content.</li>
         <li>lose this browser's data without a backup and the account is gone. nobody can reset it.</li>
         <li>compare safety numbers with a contact (in person or on a call) to be sure no one is in between.</li>
@@ -67,29 +73,27 @@
   <!-- ============ signed in ============ -->
   <main id="app" hidden>
     <aside id="side">
-      <div class="whoami">
-        <span class="dim">user@closed-door:~$</span> <strong id="me-name"></strong>
-      </div>
+      <p class="cmd whoami"><span class="u"><span id="me-name"></span>@closed-door</span>:<span class="p">~</span>$</p>
       <div class="row tight">
         <button id="backup-btn" type="button">[ backup ]</button>
         <button id="logout-btn" type="button" class="warn">[ log out ]</button>
       </div>
 
-      <h2>&gt; invite</h2>
+      <h2>invite</h2>
       <form id="invite-form" class="row">
         <input id="invite-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20"
-               placeholder="username" aria-label="username to invite" required>
+               placeholder="username" aria-label="username to invite" required enterkeyhint="send">
         <button type="submit">[ send ]</button>
       </form>
       <p id="side-msg" class="small" role="status"></p>
 
-      <h2>&gt; invites <span id="in-count" class="dim"></span></h2>
+      <h2>invites <span id="in-count" class="dim"></span></h2>
       <ul id="invites-in" class="list"></ul>
 
-      <h2>&gt; pending</h2>
+      <h2>pending</h2>
       <ul id="invites-out" class="list"></ul>
 
-      <h2>&gt; contacts</h2>
+      <h2>contacts</h2>
       <ul id="contacts" class="list"></ul>
     </aside>
 
@@ -101,20 +105,20 @@
       <div id="chat-open" hidden>
         <header id="chat-head">
           <button id="back-btn" type="button" class="only-narrow">[ &lt; ]</button>
-          <span class="dim">#</span><strong id="peer-name"></strong>
+          <span class="p">~/</span><strong id="peer-name"></strong>
           <span id="peer-badge" class="small"></span>
           <span class="spacer"></span>
           <button id="verify-btn" type="button">[ verify ]</button>
           <button id="burn-btn" type="button" class="warn">[ burn ]</button>
         </header>
         <p id="key-warning" class="alert" hidden>
-          !! WARNING: the relay sent a different key for this contact than before.
+          WARNING: the relay sent a different key for this contact than before.
           someone may be trying to read your messages. sending is blocked.
           check with them over another channel.
         </p>
         <ol id="log" aria-live="polite"></ol>
         <form id="composer">
-          <label for="text" class="prompt">&gt;</label>
+          <label for="text" class="prompt">$</label>
           <textarea id="text" rows="1" placeholder="type a message. enter sends, shift+enter = new line" aria-label="message"></textarea>
           <button type="submit">[ send ]</button>
         </form>
@@ -126,11 +130,12 @@
     <span id="status">offline</span>
     <span class="dim">e2e: ECDH P-256 · AES-256-GCM</span>
   </footer>
+</div>
 
   <!-- ============ dialogs ============ -->
   <dialog id="verify-dlg">
     <div class="dlg-head">
-      <h2>&gt; verify <span id="verify-peer"></span></h2>
+      <h2>verify <span id="verify-peer"></span></h2>
       <button id="verify-close-top" type="button" class="dim-btn">[ close ]</button>
     </div>
     <p>you and <span id="verify-peer2"></span> should see the same number. compare it in person or on a call,
@@ -145,7 +150,7 @@
 
   <dialog id="backup-dlg">
     <div class="dlg-head">
-      <h2>&gt; backup account</h2>
+      <h2>backup account</h2>
       <button id="backup-later-top" type="button" class="dim-btn">[ later ]</button>
     </div>
     <p id="backup-intro">downloads your private keys, encrypted with a passphrase. you need this file to use

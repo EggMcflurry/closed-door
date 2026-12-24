@@ -32,6 +32,10 @@ function view(name) {
   $("app").hidden = name !== "app";
 }
 
+function setTitle(user) {
+  $("win-title").textContent = `${user || "guest"}@closed-door: ~`;
+}
+
 function setStatus(text, bad = false) {
   $("status").textContent = text;
   $("status").classList.toggle("bad", bad);
@@ -110,6 +114,7 @@ async function handle(f) {
       retry = 0;
       setStatus(`connected as ${me.username}`);
       $("me-name").textContent = me.username;
+      setTitle(me.username);
       view("app");
       contacts.clear();
       invitesIn.clear();
@@ -521,6 +526,7 @@ $("logout-btn").addEventListener("click", async () => {
   invitesOut.clear();
   showChat(null);
   setStatus("offline");
+  setTitle(null);
   view("welcome");
 });
 
@@ -537,6 +543,7 @@ $("logout-btn").addEventListener("click", async () => {
   if (me) {
     view("app");
     $("me-name").textContent = me.username;
+    setTitle(me.username);
     renderSide();
     showChat(null);
     connect("login");

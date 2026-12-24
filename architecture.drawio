@@ -1,0 +1,147 @@
+<mxfile host="drawio" agent="closed-door">
+  <diagram id="arch" name="closed-door struktur">
+    <mxGraphModel dx="1400" dy="980" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1420" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- title -->
+        <mxCell id="title" value="&lt;b&gt;closed-door&lt;/b&gt; – struktur (end-to-end-krypterad chatt)" style="text;html=1;fontSize=22;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="700" height="40" as="geometry" />
+        </mxCell>
+
+        <!-- ================= Alice's device ================= -->
+        <mxCell id="alice" value="&lt;b&gt;Alices iPhone / dator&lt;/b&gt;" style="swimlane;html=1;startSize=30;rounded=1;fillColor=#f3e6ef;strokeColor=#300a24;fontColor=#300a24;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="40" y="90" width="330" height="400" as="geometry" />
+        </mxCell>
+        <mxCell id="a_app" value="&lt;b&gt;Appen&lt;/b&gt; (hemskärm / webbläsare)&lt;br&gt;index.html · app.js · style.css" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#300a24;" vertex="1" parent="alice">
+          <mxGeometry x="20" y="45" width="290" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a_crypto" value="&lt;b&gt;crypto.js + WebCrypto&lt;/b&gt;&lt;br&gt;krypterar och dekrypterar allt&lt;br&gt;innan det lämnar telefonen" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5d6;strokeColor=#4e9a06;" vertex="1" parent="alice">
+          <mxGeometry x="20" y="125" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="a_idb" value="&lt;b&gt;IndexedDB&lt;/b&gt; (stannar i telefonen)&lt;br&gt;privata nycklar · nyckel-pins · verifierade" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#b38f00;" vertex="1" parent="alice">
+          <mxGeometry x="20" y="215" width="290" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="a_backup" value="backup-fil&lt;br&gt;(krypterad med lösenfras)" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#ffffff;strokeColor=#888888;fontColor=#555555;" vertex="1" parent="alice">
+          <mxGeometry x="20" y="310" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e_a_crypto" style="endArrow=classic;html=1;strokeColor=#4e9a06;" edge="1" parent="alice" source="a_app" target="a_crypto">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_a_idb" style="endArrow=classic;startArrow=classic;html=1;strokeColor=#b38f00;" edge="1" parent="alice" source="a_crypto" target="a_idb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_a_backup" style="endArrow=classic;html=1;dashed=1;strokeColor=#888888;exitX=0.25;exitY=1;exitDx=0;exitDy=0;" edge="1" parent="alice" source="a_idb" target="a_backup">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ================= Bob's device ================= -->
+        <mxCell id="bob" value="&lt;b&gt;Bobs iPhone / dator&lt;/b&gt;" style="swimlane;html=1;startSize=30;rounded=1;fillColor=#f3e6ef;strokeColor=#300a24;fontColor=#300a24;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="1050" y="90" width="330" height="400" as="geometry" />
+        </mxCell>
+        <mxCell id="b_app" value="&lt;b&gt;Appen&lt;/b&gt; (hemskärm / webbläsare)&lt;br&gt;index.html · app.js · style.css" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#300a24;" vertex="1" parent="bob">
+          <mxGeometry x="20" y="45" width="290" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="b_crypto" value="&lt;b&gt;crypto.js + WebCrypto&lt;/b&gt;&lt;br&gt;krypterar och dekrypterar allt&lt;br&gt;innan det lämnar telefonen" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5d6;strokeColor=#4e9a06;" vertex="1" parent="bob">
+          <mxGeometry x="20" y="125" width="290" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="b_idb" value="&lt;b&gt;IndexedDB&lt;/b&gt; (stannar i telefonen)&lt;br&gt;privata nycklar · nyckel-pins · verifierade" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#b38f00;" vertex="1" parent="bob">
+          <mxGeometry x="20" y="215" width="290" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="b_backup" value="backup-fil&lt;br&gt;(krypterad med lösenfras)" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#ffffff;strokeColor=#888888;fontColor=#555555;" vertex="1" parent="bob">
+          <mxGeometry x="150" y="310" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="e_b_crypto" style="endArrow=classic;html=1;strokeColor=#4e9a06;" edge="1" parent="bob" source="b_app" target="b_crypto">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_b_idb" style="endArrow=classic;startArrow=classic;html=1;strokeColor=#b38f00;" edge="1" parent="bob" source="b_crypto" target="b_idb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_b_backup" style="endArrow=classic;html=1;dashed=1;strokeColor=#888888;exitX=0.75;exitY=1;exitDx=0;exitDy=0;" edge="1" parent="bob" source="b_idb" target="b_backup">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ================= GitHub ================= -->
+        <mxCell id="gh" value="&lt;b&gt;GitHub&lt;/b&gt; (konto EggMcflurry)" style="swimlane;html=1;startSize=30;rounded=1;fillColor=#eeeeee;strokeColor=#333333;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="500" y="90" width="420" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="gh_repo" value="&lt;b&gt;Repo&lt;/b&gt; EggMcflurry/closed-door&lt;br&gt;main · docs/ · worker/ · test/" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="gh">
+          <mxGeometry x="15" y="45" width="180" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="gh_pages" value="&lt;b&gt;GitHub Pages&lt;/b&gt;&lt;br&gt;eggmcflurry.github.io/&lt;br&gt;closed-door&lt;br&gt;(bara statiska filer)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#333333;" vertex="1" parent="gh">
+          <mxGeometry x="225" y="45" width="180" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="e_repo_pages" value="docs/" style="endArrow=classic;html=1;strokeColor=#333333;" edge="1" parent="gh" source="gh_repo" target="gh_pages">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ================= Cloudflare ================= -->
+        <mxCell id="cf" value="&lt;b&gt;Cloudflare&lt;/b&gt; (konto nordstrom001@live.se, gratisnivå)" style="swimlane;html=1;startSize=30;rounded=1;fillColor=#fdebdf;strokeColor=#e95420;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="500" y="330" width="420" height="380" as="geometry" />
+        </mxCell>
+        <mxCell id="cf_worker" value="&lt;b&gt;Worker&lt;/b&gt; (servern / reläet)&lt;br&gt;closed-door.nordstrom001.workers.dev&lt;br&gt;kollar Origin · skickar vidare till hubben" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#e95420;" vertex="1" parent="cf">
+          <mxGeometry x="40" y="45" width="340" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cf_do" value="&lt;b&gt;Durable Object &quot;hub&quot;&lt;/b&gt;&lt;br&gt;inloggning (signerad utmaning) · inbjudningar&lt;br&gt;hastighetsspärr · max 4 MB per konversation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#e95420;" vertex="1" parent="cf">
+          <mxGeometry x="40" y="145" width="340" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cf_sql" value="&lt;b&gt;SQLite&lt;/b&gt;&lt;br&gt;users: namn + &lt;i&gt;publika&lt;/i&gt; nycklar&lt;br&gt;invites · convs&lt;br&gt;messages: bara krypterad text (30 dagar)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;size=10;fillColor=#fff2cc;strokeColor=#b38f00;" vertex="1" parent="cf">
+          <mxGeometry x="40" y="245" width="340" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="e_w_do" style="endArrow=classic;html=1;strokeColor=#e95420;" edge="1" parent="cf" source="cf_worker" target="cf_do">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_do_sql" style="endArrow=classic;startArrow=classic;html=1;strokeColor=#b38f00;" edge="1" parent="cf" source="cf_do" target="cf_sql">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ================= connections between systems ================= -->
+        <mxCell id="e_pages_a" value="HTTPS: sidans filer" style="endArrow=classic;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="gh_pages" target="a_app">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="815" y="75" />
+              <mxPoint x="430" y="75" />
+              <mxPoint x="430" y="165" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_pages_b" value="HTTPS: sidans filer" style="endArrow=classic;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="gh_pages" target="b_app">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_a_w" value="WSS: bara krypterade meddelanden&lt;br&gt;+ inloggningssignatur" style="endArrow=classic;startArrow=classic;html=1;strokeColor=#e95420;strokeWidth=2;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="a_crypto" target="cf_worker">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="460" y="250" />
+              <mxPoint x="460" y="410" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_b_w" value="WSS: bara krypterade meddelanden&lt;br&gt;+ inloggningssignatur" style="endArrow=classic;startArrow=classic;html=1;strokeColor=#e95420;strokeWidth=2;fontSize=11;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="b_crypto" target="cf_worker">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="960" y="250" />
+              <mxPoint x="960" y="410" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_verify" value="jämför säkerhetsnumret &lt;b&gt;utanför appen&lt;/b&gt; (ses eller ringer)" style="endArrow=classic;startArrow=classic;html=1;dashed=1;strokeColor=#4e9a06;strokeWidth=2;fontSize=12;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="alice" target="bob">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="205" y="750" />
+              <mxPoint x="1215" y="750" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ================= legend ================= -->
+        <mxCell id="crypto_note" value="&lt;b&gt;Kryptering per konversation&lt;/b&gt;&lt;br&gt;ECDH P-256 (Alices + Bobs nycklar) → HKDF-SHA256 → AES-256-GCM&lt;br&gt;inloggning: ECDSA P-256 signerar serverns engångsutmaning&lt;br&gt;bilder: krymps till 1280 px, EXIF tas bort, delas i 40 kB-bitar" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=10;fillColor=#e8f5d6;strokeColor=#4e9a06;" vertex="1" parent="1">
+          <mxGeometry x="40" y="790" width="560" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="sees_note" value="&lt;b&gt;Servern ser:&lt;/b&gt; användarnamn, publika nycklar, vem som pratar med vem, när, ungefär hur mycket&lt;br&gt;&lt;b&gt;Servern ser aldrig:&lt;/b&gt; text, bilder, privata nycklar, backup-lösenfras" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=10;fillColor=#fdebdf;strokeColor=#e95420;" vertex="1" parent="1">
+          <mxGeometry x="640" y="790" width="740" height="90" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

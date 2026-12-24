@@ -30,15 +30,23 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html { margin: 0; height: 100%; }
 body {
+  margin: 0;
+  /* --app-h is the visible height (app.js, from visualViewport): on iPhone it
+     shrinks when the keyboard opens, so the composer stays above it. */
+  height: var(--app-h, 100dvh);
   background: var(--desk);
   color: var(--fg);
   font: 17px/1.4 var(--font);
   display: flex;
   justify-content: center;
   padding: 24px;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
 }
+button, .contact { touch-action: manipulation; } /* no double-tap zoom on buttons */
 ::selection { background: var(--fg); color: var(--bg); }
 
 /* ---------- the window ---------- */
@@ -95,9 +103,13 @@ button {
   cursor: pointer;
   white-space: nowrap;
 }
-button:hover:not(:disabled) { background: var(--fg); color: var(--bg); }
 button.warn { color: var(--red); }
-button.warn:hover:not(:disabled) { background: var(--red); color: var(--fg); }
+/* Hover only with a mouse: on a touch screen it sticks after a tap. */
+@media (hover: hover) {
+  button:hover:not(:disabled) { background: var(--fg); color: var(--bg); }
+  button.warn:hover:not(:disabled) { background: var(--red); color: var(--fg); }
+}
+button:active:not(:disabled) { background: var(--sel); }
 button.dim-btn { color: var(--dim); }
 button:disabled { color: var(--dim); opacity: 0.6; cursor: not-allowed; }
 
@@ -152,7 +164,8 @@ input[type="file"]::file-selector-button {
 #chat-empty { margin: auto; text-align: center; }
 #chat-open:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; }
 #chat-head { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px; flex-wrap: wrap; }
-#peer-name { color: var(--blue); }
+#peer-name { color: var(--blue); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#peer-badge .short { display: none; }
 #peer-badge { margin-left: 6px; }
 #peer-badge.ok { color: var(--green); }
 #peer-badge.bad { color: var(--red); }
@@ -202,15 +215,49 @@ dialog button.dim-btn { color: var(--fg); border-color: var(--dim); }
 /* ---------- narrow screens: full-screen window, one pane at a time ---------- */
 .only-narrow { display: none; }
 @media (max-width: 720px) {
-  body { padding: 0; }
-  .window { border-radius: 0; box-shadow: none; }
-  .titlebar { height: 32px; }
-  #app:not([hidden]) { grid-template-columns: 1fr; }
+  body { padding: 0; background: var(--bar); }
+  /* Safe areas (Dynamic Island, rounded corners, home indicator). */
+  .window {
+    border-radius: 0; box-shadow: none;
+    padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
+    background: var(--bg);
+  }
+  .titlebar {
+    height: calc(34px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    margin: 0 calc(-1 * env(safe-area-inset-right)) 0 calc(-1 * env(safe-area-inset-left));
+  }
+  #statusbar { padding-bottom: max(3px, env(safe-area-inset-bottom)); }
+  .wide-only { display: none; }
+  /* Chat header on one line: short badge, long names cut with "…". */
+  #chat-head { flex-wrap: nowrap; }
+  #chat-head button { flex: none; }
+  #peer-badge { flex: none; margin-left: 2px; }
+  #peer-badge .long { display: none; }
+  #peer-badge .short { display: inline; }
+  /* Keyboard open (app.js sets .kb): it covers the home indicator, and the
+     status line is not worth the space. */
+  body.kb #statusbar { display: none; }
+
+  /* minmax(0, 1fr): a plain 1fr column grows to fit its widest content (a
+     long name) and pushes the page wider than the screen. */
+  #app:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  #chat, #chat-open, #side { min-width: 0; }
   #side { border-right: 0; }
   #app.chatting #side { display: none; }
   #app:not(.chatting) #chat { display: none; }
   .only-narrow { display: inline; }
-  /* iPhone: the keyboard covers the lower part of the screen without
-     shrinking the page, so dialogs sit at the top, above it. */
-  dialog { margin: 12px auto auto; }
+  #log img.pic { max-width: 85%; max-height: 50vh; }
+  /* Dialogs sit at the top, below the Dynamic Island, above any keyboard. */
+  dialog { margin: calc(12px + env(safe-area-inset-top)) auto auto; }
+}
+
+/* Touch screens: tap targets of at least 44 pt (Apple's guideline). */
+@media (pointer: coarse) {
+  button { min-height: 44px; padding: 6px 8px; }
+  .contact { min-height: 44px; }
+  .list li { padding: 0; }
+  input:not([type="file"]) { min-height: 44px; }
+  #composer { align-items: center; }
+  #composer textarea { min-height: 44px; padding: 11px 2px; }
 }

@@ -361,7 +361,12 @@ function openChat(name) {
   $("peer-name").textContent = name;
   const ok = c.status === "ok";
   const isVerified = ok && verified[name] === pins[name];
-  $("peer-badge").textContent = !ok ? "[key changed]" : isVerified ? "[verified]" : "[unverified]";
+  // A long and a short form; narrow screens show the short one.
+  $("peer-badge").replaceChildren(
+    el("span", "long", !ok ? "[key changed]" : isVerified ? "[verified]" : "[unverified]"),
+    el("span", "short", !ok ? "!!" : isVerified ? "✓" : "?"),
+  );
+  $("peer-badge").title = !ok ? "key changed" : isVerified ? "verified" : "not verified yet";
   $("peer-badge").className = `small ${!ok ? "bad" : isVerified ? "ok" : "dim"}`;
   $("key-warning").hidden = ok;
   for (const id of ["text", "verify-btn", "burn-btn"]) $(id).disabled = false;
@@ -661,6 +666,25 @@ $("logout-btn").addEventListener("click", async () => {
   setTitle(null);
   view("welcome");
 });
+
+// ---------- fit the visible screen (iPhone keyboard) ----------
+// On iPhone the keyboard covers the page instead of shrinking it. visualViewport
+// reports the part that is really visible; size the app to that, so the
+// composer sits right above the keyboard and the newest message stays in view.
+const vv = window.visualViewport;
+function fitViewport() {
+  if (!vv) return;
+  document.documentElement.style.setProperty("--app-h", `${Math.round(vv.height)}px`);
+  const keyboard = window.innerHeight - vv.height > 120; // a keyboard, not a toolbar
+  document.body.classList.toggle("kb", keyboard);
+  if (keyboard) {
+    window.scrollTo(0, 0); // iOS scrolls the page up under the keyboard; undo that
+    $("log").lastElementChild?.scrollIntoView({ block: "end" });
+  }
+}
+vv?.addEventListener("resize", fitViewport);
+vv?.addEventListener("scroll", fitViewport);
+fitViewport();
 
 // ---------- start ----------
 (async () => {

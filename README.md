@@ -84,9 +84,9 @@ Open <http://localhost:8000> in two different browsers (or one normal and one pr
    nix shell nixpkgs#wrangler --command wrangler deploy
    ```
    It prints a URL such as `https://closed-door.<you>.workers.dev`.
-2. **Point the site at it.** In `docs/config.js`, replace `REPLACE-ME` with your `<you>`
-   subdomain, and in the CSP in `docs/index.html` replace `wss://*.workers.dev` with the exact
-   `wss://closed-door.<you>.workers.dev`. Commit and push.
+2. **Point the site at it.** Put the relay's address in `RELAY_URL` in `docs/config.js` and in
+   `connect-src` in the CSP in `docs/index.html`. Commit and push.
+   (This repo's live relay: `wss://closed-door.nordstrom001.workers.dev`.)
 3. **Site.** In the GitHub repo: Settings → Pages → Build and deployment → Source:
    *Deploy from a branch*, branch `main`, folder `/docs`.
    The site appears at `https://eggmcflurry.github.io/closed-door/`.

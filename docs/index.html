@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Only our own files may run; the page may talk only to the relay. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src wss://*.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Closed Door</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <section id="home">
+      <h1>Closed Door</h1>
+      <p class="lead">Private rooms with end-to-end encryption. Messages are encrypted in your browser
+        before they leave it. The relay only ever sees scrambled bytes.</p>
+      <button id="create" type="button">Create a private room</button>
+      <p id="home-error" class="error" role="alert"></p>
+      <ul class="facts">
+        <li>The room key lives in the link after <code>#</code>, and browsers never send that part to a server.</li>
+        <li>Anyone with the link can read and write in the room. Share it only through a channel you trust.</li>
+        <li>The relay keeps the last 200 encrypted messages and deletes a room 7 days after its last message.</li>
+      </ul>
+    </section>
+
+    <section id="chat" hidden>
+      <header>
+        <div>
+          <h1>Closed Door</h1>
+          <p id="status" aria-live="polite"></p>
+        </div>
+        <div class="actions">
+          <button id="copy" type="button">Copy invite link</button>
+          <button id="leave" type="button" class="secondary">Leave</button>
+        </div>
+      </header>
+      <ul id="log" aria-live="polite"></ul>
+      <form id="composer">
+        <input id="nick" placeholder="Your name" autocomplete="off" aria-label="Your name">
+        <textarea id="text" rows="2" placeholder="Write a message. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,17 @@
+name = "closed-door"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+# The GitHub Pages site. Origins are scheme + host, no path.
+ALLOWED_ORIGINS = "https://eggmcflurry.github.io"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# SQLite-backed Durable Objects are the kind available on the free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

@@ -129,7 +129,10 @@
 
   <!-- ============ dialogs ============ -->
   <dialog id="verify-dlg">
-    <h2>&gt; verify <span id="verify-peer"></span></h2>
+    <div class="dlg-head">
+      <h2>&gt; verify <span id="verify-peer"></span></h2>
+      <button id="verify-close-top" type="button" class="dim-btn">[ close ]</button>
+    </div>
     <p>you and <span id="verify-peer2"></span> should see the same number. compare it in person or on a call,
       not over this chat.</p>
     <pre id="safety-number" class="big"></pre>
@@ -141,14 +144,17 @@
   </dialog>
 
   <dialog id="backup-dlg">
-    <h2>&gt; backup account</h2>
+    <div class="dlg-head">
+      <h2>&gt; backup account</h2>
+      <button id="backup-later-top" type="button" class="dim-btn">[ later ]</button>
+    </div>
     <p id="backup-intro">downloads your private keys, encrypted with a passphrase. you need this file to use
       your account on another device, or after clearing this browser.</p>
     <form id="backup-form" class="stack">
       <div class="row"><label for="bk-pass" class="prompt">passphrase:</label>
-        <input id="bk-pass" type="password" autocomplete="new-password" minlength="10" required></div>
+        <input id="bk-pass" type="password" autocomplete="new-password" minlength="10" required enterkeyhint="next"></div>
       <div class="row"><label for="bk-pass2" class="prompt">again:</label>
-        <input id="bk-pass2" type="password" autocomplete="new-password" minlength="10" required></div>
+        <input id="bk-pass2" type="password" autocomplete="new-password" minlength="10" required enterkeyhint="go"></div>
       <p id="backup-err" class="err small"></p>
       <div class="row">
         <button type="submit">[ download backup ]</button>

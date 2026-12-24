@@ -473,6 +473,15 @@ function openBackup(afterSignup) {
 }
 $("backup-btn").addEventListener("click", () => openBackup(false));
 $("backup-close").addEventListener("click", () => $("backup-dlg").close());
+$("backup-later-top").addEventListener("click", () => $("backup-dlg").close());
+$("verify-close-top").addEventListener("click", () => $("verify-dlg").close());
+// Return in the first passphrase field moves to the second instead of submitting.
+$("bk-pass").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    $("bk-pass2").focus();
+  }
+});
 $("backup-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const p1 = $("bk-pass").value;

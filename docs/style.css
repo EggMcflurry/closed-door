@@ -142,6 +142,11 @@ dialog {
   border: 1px solid var(--text); padding: 8px 20px 16px; max-width: min(560px, calc(100vw - 32px));
 }
 dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
+dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.dlg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+/* Inside dialogs, buttons get a frame so they read as buttons, and a bigger tap area. */
+dialog button { border: 1px solid currentColor; padding: 6px 10px; }
+dialog button.dim-btn { color: var(--text); border-color: var(--dim); }
 .big { font-size: 1.5em; color: var(--bright); letter-spacing: 0.08em; white-space: pre-wrap; margin: 12px 0; }
 
 /* ---------- narrow screens: one pane at a time ---------- */
@@ -152,4 +157,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
   #app.chatting #side { display: none; }
   #app:not(.chatting) #chat { display: none; }
   .only-narrow { display: inline; }
+  /* iPhone: the keyboard covers the lower part of the screen without
+     shrinking the page, so dialogs sit at the top, above it. */
+  dialog { margin: 12px auto auto; }
 }

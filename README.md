@@ -18,6 +18,9 @@ End-to-end encrypted one-to-one chat with accounts and invites. Free to host.
 3. **Chat.** Both browsers compute the same ECDH secret. HKDF-SHA256 turns it into an
    AES-256-GCM key for that conversation. Every message (sender, text, time) is encrypted
    before it leaves the browser and padded to 256-byte blocks to hide its length.
+   **Images** are shrunk in the browser to at most 1280 px and 400 kB of JPEG, which also drops
+   all metadata (EXIF: location, camera, time). The JPEG is split into parts of about 40 kB and
+   each part is encrypted and sent like a message. The receiver reassembles and decrypts it.
 4. **Verify.** Each conversation has a 30-digit safety number built from both people's public
    keys. Compare it in person or on a call. If it matches, nobody is in between.
 5. **Burn** deletes every stored message of a conversation from the relay and removes the contact
@@ -94,6 +97,7 @@ Open <http://localhost:8000> in two different browsers (or one normal and one pr
 `worker/wrangler.toml` only lets that GitHub Pages origin use the relay. Change `ALLOWED_ORIGINS`
 there if the site moves.
 
-Limits on the free plan: 100,000 Worker requests a day (each WebSocket message counts). The relay
-allows 5 new accounts per IP address per day, keeps the last 200 messages per conversation and
-deletes messages after 30 days. Accounts themselves never expire.
+Limits on the free plan: 100,000 Worker requests a day (each WebSocket message counts; an image
+is up to 14). The relay allows 5 new accounts per IP address per day, keeps the last 200 messages
+and at most 4 MB of ciphertext per conversation (oldest dropped first; an image that lost parts
+shows as "no longer on the relay"), and deletes messages after 30 days. Accounts never expire.

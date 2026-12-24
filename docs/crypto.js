@@ -13,10 +13,12 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const SALT = enc.encode("closed-door v2");
 const PAD_BLOCK = 256; // ciphertexts padded to a multiple of this, to hide length
-const MAX_BODY = 8000; // bytes of JSON plaintext per message
+const MAX_BODY = 48_000; // bytes of JSON plaintext per message (an image part is ~40 kB)
 const BACKUP_ITERATIONS = 600_000;
 
-export const LIMITS = { text: 1500 };
+// An image is sent as up to MAX_PARTS messages, each carrying PART_CHARS
+// characters of the base64url-encoded JPEG.
+export const LIMITS = { text: 1500, imageBytes: 400_000, partChars: 40_000, maxParts: 16 };
 export const USERNAME = /^[a-z0-9_]{3,20}$/;
 
 const ECDSA = { name: "ECDSA", namedCurve: "P-256" };
@@ -141,17 +143,47 @@ export async function open(conv, { iv, ct }, claimedFrom) {
   const len = new DataView(plain.buffer).getUint32(0);
   if (len > plain.length - 4) throw new Error("bad length");
   const msg = JSON.parse(dec.decode(plain.subarray(4, 4 + len)));
-  if (
-    msg?.v !== 2 ||
-    typeof msg.id !== "string" || !/^[0-9a-f]{32}$/.test(msg.id) ||
-    typeof msg.from !== "string" || !conv.members.includes(msg.from) ||
-    typeof msg.text !== "string" || msg.text.length > LIMITS.text ||
-    typeof msg.ts !== "number"
-  ) {
-    throw new Error("bad message shape");
-  }
+  const common =
+    msg?.v === 2 &&
+    typeof msg.id === "string" && /^[0-9a-f]{32}$/.test(msg.id) &&
+    typeof msg.from === "string" && conv.members.includes(msg.from) &&
+    typeof msg.ts === "number";
+  const isText = msg?.kind === undefined && typeof msg?.text === "string" && msg.text.length <= LIMITS.text;
+  const isImagePart =
+    msg?.kind === "img" &&
+    typeof msg.img === "string" && /^[0-9a-f]{32}$/.test(msg.img) &&
+    Number.isInteger(msg.total) && msg.total >= 1 && msg.total <= LIMITS.maxParts &&
+    Number.isInteger(msg.n) && msg.n >= 0 && msg.n < msg.total &&
+    msg.mime === "image/jpeg" &&
+    typeof msg.data === "string" && msg.data.length <= LIMITS.partChars && /^[A-Za-z0-9_-]*$/.test(msg.data);
+  if (!common || !(isText || isImagePart)) throw new Error("bad message shape");
   if (claimedFrom !== undefined && msg.from !== claimedFrom) throw new Error("sender mismatch");
   return msg;
+}
+
+// Split image bytes into message objects ready for seal(). Every part carries
+// the same image id and the total, so the receiver can reassemble them.
+export function imageParts(bytes, from) {
+  if (bytes.length > LIMITS.imageBytes) throw new Error("image too large");
+  const b64 = b64urlEncode(bytes);
+  const total = Math.ceil(b64.length / LIMITS.partChars) || 1;
+  if (total > LIMITS.maxParts) throw new Error("image too large");
+  const img = randomId();
+  const ts = Date.now();
+  return Array.from({ length: total }, (_, n) => ({
+    v: 2, id: randomId(), from, ts, kind: "img", img, n, total, mime: "image/jpeg",
+    data: b64.slice(n * LIMITS.partChars, (n + 1) * LIMITS.partChars),
+  }));
+}
+
+// Reassemble once every part is present. `parts` maps n -> data string.
+export function joinImage(parts, total) {
+  let b64 = "";
+  for (let n = 0; n < total; n++) {
+    if (!parts.has(n)) return null;
+    b64 += parts.get(n);
+  }
+  return b64urlDecode(b64);
 }
 
 // ---------- backup ----------

@@ -3,12 +3,14 @@
 // holds everything; each signed-in browser keeps one WebSocket to it.
 import { DurableObject } from "cloudflare:workers";
 
-const MAX_FRAME = 16384; // characters per incoming WebSocket message
+const MAX_FRAME = 65536; // characters per incoming WebSocket message (an image part is ~54k)
 const KEEP = 200; // encrypted messages kept per conversation
+const MAX_CONV_BYTES = 4_000_000; // and at most this much ciphertext per conversation
+const HISTORY_FRAME_BYTES = 500_000; // history is sent in frames of about this size
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // messages deleted 30 days after sending
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RATE_WINDOW_MS = 10_000;
-const RATE_MAX = 30; // frames per socket per window
+const RATE_MAX = 60; // frames per socket per window (an image is up to 14 frames, paced by the client)
 const MAX_SOCKETS = 500;
 const MAX_REG_PER_IP_PER_DAY = 5;
 const MAX_OPEN_INVITES = 50;
@@ -306,11 +308,26 @@ export class Hub extends DurableObject {
       }
       case "history": {
         const c = this.conv(String(f.conv || ""), me);
-        const messages = this.sql
+        const rows = this.sql
           .exec("SELECT seq, sender, iv, ct, at FROM messages WHERE conv = ? ORDER BY seq", c.id)
           .toArray()
           .map((m) => ({ seq: m.seq, from: m.sender, iv: m.iv, ct: m.ct, at: m.at }));
-        ws.send(JSON.stringify({ t: "history", conv: c.id, messages }));
+        // Several frames, so no single WebSocket message gets huge.
+        let batch = [];
+        let size = 0;
+        let first = true;
+        const flush = (last) => {
+          ws.send(JSON.stringify({ t: "history", conv: c.id, messages: batch, first, last }));
+          batch = [];
+          size = 0;
+          first = false;
+        };
+        for (const m of rows) {
+          if (batch.length && size + m.ct.length > HISTORY_FRAME_BYTES) flush(false);
+          batch.push(m);
+          size += m.ct.length;
+        }
+        flush(true);
         return;
       }
       case "send": {
@@ -329,6 +346,18 @@ export class Hub extends DurableObject {
           c.id, seq, me, f.iv, f.ct, at,
         );
         this.sql.exec("DELETE FROM messages WHERE conv = ? AND seq <= ?", c.id, seq - KEEP);
+        // Byte budget: drop the oldest messages until the conversation fits.
+        const budget = Number(this.env.MAX_CONV_BYTES) || MAX_CONV_BYTES;
+        let kept = 0;
+        let cutoff = 0;
+        for (const r of this.sql.exec("SELECT seq, LENGTH(ct) AS n FROM messages WHERE conv = ? ORDER BY seq DESC", c.id)) {
+          kept += r.n;
+          if (kept > budget) {
+            cutoff = r.seq;
+            break;
+          }
+        }
+        if (cutoff) this.sql.exec("DELETE FROM messages WHERE conv = ? AND seq <= ?", c.id, cutoff);
         if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(at + DAY_MS);
         const out = { t: "msg", conv: c.id, seq, from: me, iv: f.iv, ct: f.ct, at };
         this.push(c.a, out);

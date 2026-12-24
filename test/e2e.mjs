@@ -3,9 +3,28 @@
 // Uses the same crypto module as the website.
 // Usage: node test/e2e.mjs [ws://localhost:8787]
 import {
-  convIdFor, conversationKey, exportBackup, importBackup, newIdentity, open,
+  LIMITS, convIdFor, conversationKey, exportBackup, imageParts, importBackup, joinImage, newIdentity, open,
   randomId, safetyNumber, seal, signChallenge,
 } from "../docs/crypto.js";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function randomBytes(n) {
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536)));
+  return b;
+}
+
+// Wait until at least n frames after index `from` match pred.
+async function waitCount(c, pred, n, from, ms = 15000) {
+  const start = Date.now();
+  for (;;) {
+    const hits = c.frames.slice(from).filter(pred);
+    if (hits.length >= n) return hits;
+    if (Date.now() - start > ms) throw new Error(`timeout: ${hits.length}/${n}`);
+    await sleep(50);
+  }
+}
 
 const RELAY = process.argv[2] || "ws://localhost:8787";
 const ORIGIN = "http://localhost:8000";
@@ -237,6 +256,76 @@ const kR = await conversationKey(restored.identity, cA.peer);
 check("restored backup decrypts old messages", (await open(kR, got, got.from)).text === PLAIN);
 check("backup file does not contain the private key in clear", !file.includes(JSON.stringify((await crypto.subtle.exportKey("jwk", alice.dhPriv)).d)));
 
+// --- images ---
+{
+  let tooBig = false;
+  try {
+    imageParts(randomBytes(LIMITS.imageBytes + 1), alice.username);
+  } catch {
+    tooBig = true;
+  }
+  check("an image over the size limit is refused", tooBig);
+
+  // Send an image as parts, paced like the app does.
+  async function sendImage(bytes) {
+    const parts = imageParts(bytes, alice.username);
+    let biggest = 0;
+    for (const p of parts) {
+      const frame = JSON.stringify({ t: "send", conv: convId, ...(await seal(kA, p)) });
+      biggest = Math.max(biggest, frame.length);
+      A.c.send(frame);
+      await sleep(100);
+    }
+    return { parts, biggest };
+  }
+
+  const img1 = randomBytes(390_000); // random bytes do not compress: a worst case
+  let m = B.c.mark();
+  const { parts, biggest } = await sendImage(img1);
+  check("a 390 kB image fits in 16 parts", parts.length <= LIMITS.maxParts, `${parts.length} parts`);
+  check("each part fits the relay's frame limit", biggest < 65536, `largest frame ${biggest} chars`);
+  const got = await waitCount(B.c, (f) => f.t === "msg", parts.length, m);
+  const pieces = new Map();
+  for (const f of got) {
+    const p = await open(kB, f, f.from);
+    pieces.set(p.n, p.data);
+  }
+  const joined = joinImage(pieces, parts.length);
+  check("bob reassembles the exact image", joined && joined.length === img1.length && joined.every((b, i) => b === img1[i]));
+  check("image bytes never appear in clear on the wire", !B.c.raw.join("").includes(parts[0].data.slice(0, 64)));
+
+  // A forged part claiming too many parts is rejected by the receiver.
+  let forged = false;
+  try {
+    await open(kB, await seal(kA, { ...parts[0], id: randomId(), total: 17, n: 0 }), alice.username);
+  } catch {
+    forged = true;
+  }
+  check("a part claiming more than 16 parts is rejected", forged);
+
+  // History now holds > 500 kB of ciphertext: it must come in several frames.
+  m = B.c.mark();
+  B.c.send({ t: "history", conv: convId });
+  await B.c.waitFor((f) => f.t === "history" && f.last === true, m, 10000);
+  const hframes = B.c.frames.slice(m).filter((f) => f.t === "history");
+  const hcount = hframes.reduce((s, f) => s + f.messages.length, 0);
+  check("large history arrives in several frames", hframes.length >= 2 && hframes[0].first === true, `${hframes.length} frames, ${hcount} messages`);
+
+  // Two more images push the conversation over its byte budget (1 MB in .dev.vars):
+  // the oldest messages, including the first text message, are dropped.
+  await sendImage(randomBytes(390_000));
+  await sendImage(randomBytes(390_000));
+  await sleep(500);
+  m = B.c.mark();
+  B.c.send({ t: "history", conv: convId });
+  await B.c.waitFor((f) => f.t === "history" && f.last === true, m, 10000);
+  const after = B.c.frames.slice(m).filter((f) => f.t === "history").flatMap((f) => f.messages);
+  const bytes = after.reduce((s, x) => s + x.ct.length, 0);
+  const firstText = after.find((x) => x.seq === 1);
+  check("conversation stays within its byte budget", bytes <= 1_000_000, `${bytes} chars kept, ${after.length} messages`);
+  check("oldest messages were dropped first", !firstText && after.every((x, i) => i === 0 || x.seq > after[i - 1].seq));
+}
+
 // --- burn ---
 m = B.c.mark();
 const mA3 = A.c.mark();
@@ -275,12 +364,12 @@ function closed(ws, ms = 3000) {
 }
 {
   const c = await client();
-  c.send("x".repeat(20000));
+  c.send("x".repeat(70000));
   check("oversize frame closes the socket", (await closed(c.ws)).code === 1009);
 }
 {
   m = E.c.mark();
-  for (let i = 0; i < 35; i++) E.c.send({ t: "history", conv: convId });
+  for (let i = 0; i < 70; i++) E.c.send({ t: "history", conv: convId });
   check("rate limit kicks in", !!(await E.c.waitFor((f) => f.t === "error" && f.error === "slow down", m)));
 }
 

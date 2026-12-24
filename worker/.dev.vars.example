@@ -2,3 +2,5 @@
 ALLOWED_ORIGINS="http://localhost:8000,http://127.0.0.1:8000"
 # Every local connection looks like the same IP; let tests make many accounts.
 REG_LIMIT_PER_DAY="10000"
+# Small, so tests can see old messages being dropped without sending megabytes.
+MAX_CONV_BYTES="1000000"

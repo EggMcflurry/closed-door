@@ -1,7 +1,7 @@
 import { RELAY_URL } from "./config.js";
 import {
-  LIMITS, USERNAME, conversationKey, convIdFor, exportBackup, fingerprint, importBackup,
-  newIdentity, open, randomId, safetyNumber, seal, signChallenge,
+  LIMITS, USERNAME, conversationKey, convIdFor, exportBackup, fingerprint, imageParts, importBackup,
+  joinImage, newIdentity, open, randomId, safetyNumber, seal, signChallenge,
 } from "./crypto.js";
 import * as store from "./store.js";
 
@@ -173,19 +173,36 @@ async function handle(f) {
       sideMsg(`${f.peer.username} is now a contact`);
       return;
     case "history": {
+      // Arrives in one or more frames: first resets, last marks it loaded.
       const c = byConv(f.conv);
       if (!c) return;
-      c.messages = [];
-      c.seen = new Set();
-      c.loaded = true;
+      if (f.first !== false) {
+        c.messages = [];
+        c.seen = new Set();
+        c.images = new Map();
+      }
       for (const m of f.messages) await receive(c, m, false);
-      if (current === c.peer.username) renderLog();
+      if (f.last !== false) {
+        // Parts still missing once all history is in were deleted by the relay
+        // (age or size limits): that image is gone, not loading.
+        for (const entry of c.images.values()) if (!entry.url) entry.expired = true;
+        c.loaded = true;
+        if (current === c.peer.username) renderLog();
+      }
       return;
     }
     case "msg": {
       const c = byConv(f.conv);
       if (!c || !c.loaded) {
-        if (c) c.unread++;
+        // Not open yet: count it as unread (an image counts once, by its first part).
+        if (c && c.status === "ok" && f.from !== me.username) {
+          try {
+            const m = await open(c.key, f, f.from);
+            if (m.kind !== "img" || m.n === 0) c.unread++;
+          } catch {
+            c.unread++;
+          }
+        }
         renderSide();
         return;
       }
@@ -201,7 +218,8 @@ async function handle(f) {
         $("log").replaceChildren();
         logLine("sys", `conversation burned by ${f.by === me.username ? "you" : f.by}. every stored message was deleted from the relay.`);
         $("text").disabled = true;
-        $("composer").querySelector("button").disabled = true;
+        $("composer").querySelector("button[type=submit]").disabled = true;
+        $("img-btn").disabled = true;
         $("verify-btn").disabled = true;
         $("burn-btn").disabled = true;
       }
@@ -214,7 +232,7 @@ async function handle(f) {
 const byConv = (id) => [...contacts.values()].find((c) => c.conv === id);
 
 async function addContact(conv, peer, isNew) {
-  const c = { conv, peer, status: "ok", key: null, messages: [], seen: new Set(), unread: 0, loaded: false };
+  const c = { conv, peer, status: "ok", key: null, messages: [], seen: new Set(), images: new Map(), unread: 0, loaded: false };
   const fp = await fingerprint(peer);
   if (!pins[peer.username]) {
     pins[peer.username] = fp; // first time we see this person: remember their key
@@ -240,9 +258,38 @@ async function receive(c, wire, live) {
   }
   if (c.seen.has(msg.id)) return; // replay or duplicate
   c.seen.add(msg.id);
+  const open_ = current === c.peer.username;
+
+  if (msg.kind === "img") {
+    // One log entry per image, created by its first part to arrive.
+    let entry = c.images.get(msg.img);
+    const isNew = !entry;
+    if (isNew) {
+      entry = { kind: "img", img: msg.img, from: msg.from, ts: msg.ts, total: msg.total, parts: new Map(), url: null };
+      c.images.set(msg.img, entry);
+      c.messages.push(entry);
+    }
+    if (msg.total !== entry.total || msg.from !== entry.from) return; // parts must agree
+    entry.expired = false;
+    entry.parts.set(msg.n, msg.data);
+    if (!entry.url && entry.parts.size === entry.total) {
+      const bytes = joinImage(entry.parts, entry.total);
+      if (bytes) {
+        entry.url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+        entry.parts = new Map(); // free the text copy
+      }
+    }
+    if (!live) return;
+    if (open_) (isNew ? renderMsg(entry) : updateImage(entry));
+    if (isNew && msg.from !== me.username && (!open_ || document.hidden)) {
+      c.unread++;
+      renderSide();
+    }
+    return;
+  }
+
   c.messages.push(msg);
   if (!live) return;
-  const open_ = current === c.peer.username;
   if (open_) renderMsg(msg);
   if (msg.from !== me.username && (!open_ || document.hidden)) {
     c.unread++;
@@ -319,7 +366,8 @@ function openChat(name) {
   $("key-warning").hidden = ok;
   for (const id of ["text", "verify-btn", "burn-btn"]) $(id).disabled = false;
   $("text").disabled = !ok;
-  $("composer").querySelector("button").disabled = !ok;
+  $("composer").querySelector("button[type=submit]").disabled = !ok;
+  $("img-btn").disabled = !ok;
   renderSide();
   if (ok && !c.loaded) {
     $("log").replaceChildren();
@@ -345,9 +393,34 @@ function renderMsg(msg) {
   const li = el("li", mine ? "mine" : "");
   const t = new Date(msg.ts);
   const hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
-  li.append(el("span", "ts", `[${hhmm}] `), el("span", "who", `<${mine ? "you" : msg.from}> `), document.createTextNode(msg.text));
+  li.append(el("span", "ts", `[${hhmm}] `), el("span", "who", `<${mine ? "you" : msg.from}> `));
+  if (msg.kind === "img") {
+    li.dataset.img = msg.img;
+    li.append(imageBody(msg));
+  } else {
+    li.append(document.createTextNode(msg.text));
+  }
   $("log").append(li);
   li.scrollIntoView({ block: "end" });
+}
+
+function imageBody(entry) {
+  if (entry.url) {
+    const img = el("img", "pic");
+    img.src = entry.url; // a blob: URL of the decrypted JPEG, made in this tab
+    img.alt = `image from ${entry.from}`;
+    img.onclick = () => img.classList.toggle("full");
+    img.onload = () => img.scrollIntoView({ block: "end" });
+    return img;
+  }
+  if (entry.expired) return el("span", "dim", "[image no longer on the relay]");
+  return el("span", "dim", `[image ${entry.parts.size}/${entry.total}…]`); // still arriving
+}
+
+function updateImage(entry) {
+  const li = [...$("log").children].find((x) => x.dataset.img === entry.img);
+  if (!li) return;
+  li.lastChild.replaceWith(imageBody(entry));
 }
 
 function logLine(cls, text) {
@@ -374,6 +447,65 @@ async function sendMessage() {
     logLine("bad", `not sent: ${err.message}`);
   }
 }
+
+// Shrink a photo to a JPEG of at most LIMITS.imageBytes. Re-encoding through a
+// canvas also drops all metadata (EXIF: location, camera, time).
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    for (const [maxSide, quality] of [[1280, 0.8], [1280, 0.65], [1024, 0.6], [800, 0.6], [640, 0.5]]) {
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff"; // transparent PNGs get a white background, not black
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob && blob.size <= LIMITS.imageBytes) return new Uint8Array(await blob.arrayBuffer());
+    }
+    throw new Error("could not make the image small enough");
+  } catch (err) {
+    throw new Error(err.message?.includes("small enough") ? err.message : "this file is not an image the browser can read");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function sendImage(file) {
+  const c = contacts.get(current);
+  if (!c || c.status !== "ok") return;
+  $("img-btn").disabled = true;
+  setStatus("encrypting image…");
+  try {
+    const parts = imageParts(await shrinkImage(file), me.username);
+    for (const [i, part] of parts.entries()) {
+      setStatus(`sending image ${i + 1}/${parts.length}…`);
+      const wire = await seal(c.key, part);
+      if (!send({ t: "send", conv: c.conv, ...wire })) throw new Error("not connected");
+      // Pace the parts: at most ~33 per 10 s, well under the relay's limit of 60.
+      if (i < parts.length - 1) await new Promise((r) => setTimeout(r, 300));
+    }
+  } catch (err) {
+    logLine("bad", `image not sent: ${err.message}`);
+  } finally {
+    $("img-btn").disabled = c.status !== "ok";
+    setStatus(ws ? `connected as ${me.username}` : "offline", !ws);
+  }
+}
+
+$("img-btn").addEventListener("click", () => $("img-input").click());
+$("img-input").addEventListener("change", () => {
+  const file = $("img-input").files[0];
+  $("img-input").value = ""; // allow picking the same file again
+  if (file) sendImage(file);
+});
 
 $("register-form").addEventListener("submit", async (e) => {
   e.preventDefault();

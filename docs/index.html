@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Only our own files may run; the page may talk only to the relay. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; connect-src wss://closed-door.nordstrom001.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; manifest-src 'self'; connect-src wss://closed-door.nordstrom001.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="dark">
   <title>closed-door</title>
@@ -119,6 +119,8 @@
         <form id="composer">
           <label for="text" class="prompt">$</label>
           <textarea id="text" rows="1" placeholder="type a message. enter sends, shift+enter = new line" aria-label="message"></textarea>
+          <button id="img-btn" type="button" title="send an image">[ img ]</button>
+          <input id="img-input" type="file" accept="image/*" hidden>
           <button type="submit">[ send ]</button>
         </form>
       </div>

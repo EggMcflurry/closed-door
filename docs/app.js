@@ -1,187 +1,537 @@
 import { RELAY_URL } from "./config.js";
-import { LIMITS, newRoomSecret, open, openRoom, randomId, seal } from "./crypto.js";
+import {
+  LIMITS, USERNAME, conversationKey, convIdFor, exportBackup, fingerprint, importBackup,
+  newIdentity, open, randomId, safetyNumber, seal, signChallenge,
+} from "./crypto.js";
+import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text; // never innerHTML: relay data is never parsed as HTML
+  return e;
+};
 
-let room = null; // { roomId, key, aad }
+// ---------- state ----------
+let me = null; // identity: { username, signPriv, dhPriv, signPub, dhPub }
+let pins = {}; // username -> key fingerprint first seen (trust on first use)
+let verified = {}; // username -> fingerprint the user confirmed with the safety number
+let mode = null; // "register" | "restore" | "login"
 let ws = null;
 let retry = 0;
-let seen = new Set(); // message ids already shown (drops duplicates and replays)
-let mine = new Set(); // ids this tab sent
-let queue = Promise.resolve(); // decrypt in arrival order
+let queue = Promise.resolve();
+let current = null; // username of the open conversation
+const contacts = new Map(); // username -> { conv, peer, status, key, messages, seen, unread, loaded }
+const invitesIn = new Map(); // username -> user
+const invitesOut = new Set();
 
-function show(view) {
-  $("home").hidden = view !== "home";
-  $("chat").hidden = view !== "chat";
+// ---------- views ----------
+function view(name) {
+  $("welcome").hidden = name !== "welcome";
+  $("app").hidden = name !== "app";
 }
 
-function setStatus(text, ok = false) {
+function setStatus(text, bad = false) {
   $("status").textContent = text;
-  $("status").classList.toggle("ok", ok);
+  $("status").classList.toggle("bad", bad);
 }
 
-function note(text) {
-  const li = document.createElement("li");
-  li.className = "note";
-  li.textContent = text;
-  $("log").append(li);
-  li.scrollIntoView({ block: "end" });
+function sideMsg(text, bad = false) {
+  $("side-msg").textContent = text;
+  $("side-msg").className = `small ${bad ? "err" : "dim"}`;
 }
 
-function render(msg) {
-  const li = document.createElement("li");
-  if (mine.has(msg.id)) li.className = "mine";
-  const head = document.createElement("div");
-  head.className = "head";
-  const who = document.createElement("span");
-  who.className = "nick";
-  who.textContent = msg.nick || "anon"; // textContent only: message content never becomes HTML
-  const when = document.createElement("time");
-  when.textContent = new Date(msg.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  head.append(who, when);
-  const body = document.createElement("div");
-  body.className = "text";
-  body.textContent = msg.text;
-  li.append(head, body);
-  $("log").append(li);
-  li.scrollIntoView({ block: "end" });
-}
-
-async function receive(wire) {
-  let msg;
-  try {
-    msg = await open(room, wire);
-  } catch {
-    note("A message could not be decrypted (wrong key or tampered with).");
-    return;
-  }
-  if (seen.has(msg.id)) return;
-  seen.add(msg.id);
-  render(msg);
-}
-
-function disconnect() {
-  if (!ws) return;
-  const old = ws;
-  ws = null; // tells the close handler not to reconnect
-  old.close();
-}
-
-function connect() {
-  setStatus("Connecting…");
-  const sock = new WebSocket(`${RELAY_URL}/room/${room.roomId}`);
+// ---------- connection ----------
+function connect(how) {
+  mode = how;
+  setStatus("connecting…");
+  const sock = new WebSocket(`${RELAY_URL}/ws`);
   ws = sock;
-  sock.onopen = () => {
-    retry = 0;
-    setStatus("Connected · end-to-end encrypted", true);
-  };
   sock.onmessage = (e) => {
     queue = queue.then(async () => {
       if (ws !== sock) return;
-      let m;
+      let f;
       try {
-        m = JSON.parse(e.data);
+        f = JSON.parse(e.data);
       } catch {
         return;
       }
-      if (m.type === "history") for (const x of m.messages) await receive(x);
-      else if (m.type === "msg") await receive(m);
-      else if (m.type === "error") note(`Relay: ${String(m.error)}`);
+      try {
+        await handle(f);
+      } catch (err) {
+        console.error(err);
+      }
     });
   };
   sock.onclose = () => {
     if (ws !== sock) return;
+    ws = null;
+    if (mode !== "login") return; // a failed sign-up/restore does not retry
     const delay = Math.min(30000, 1000 * 2 ** retry++);
-    setStatus(`Disconnected, retrying in ${Math.round(delay / 1000)} s…`);
+    setStatus(`disconnected. retrying in ${Math.round(delay / 1000)}s…`, true);
     setTimeout(() => {
-      if (ws === sock && room) connect();
+      if (!ws && me && mode === "login") connect("login");
     }, delay);
   };
 }
 
-async function start() {
-  disconnect();
-  room = null;
+function disconnect() {
+  const old = ws;
+  ws = null;
+  old?.close();
+}
+
+function send(obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(obj));
+  return true;
+}
+
+async function handle(f) {
+  switch (f.t) {
+    case "challenge": {
+      const sig = await signChallenge(me, f.nonce);
+      if (mode === "register") {
+        send({ t: "register", username: me.username, signPub: me.signPub, dhPub: me.dhPub, sig });
+      } else {
+        send({ t: "login", username: me.username, sig });
+      }
+      return;
+    }
+    case "state": {
+      const firstTime = mode === "register";
+      if (mode !== "login") {
+        // Only now is the account real: keep it.
+        await store.put("account", me);
+        await store.put("pins", pins);
+        mode = "login";
+      }
+      retry = 0;
+      setStatus(`connected as ${me.username}`);
+      $("me-name").textContent = me.username;
+      view("app");
+      contacts.clear();
+      invitesIn.clear();
+      invitesOut.clear();
+      for (const c of f.contacts) await addContact(c.conv, c.peer, false);
+      for (const u of f.invitesIn) invitesIn.set(u.username, u);
+      for (const u of f.invitesOut) invitesOut.add(u);
+      renderSide();
+      if (current && contacts.has(current)) openChat(current);
+      else showChat(null);
+      if (firstTime) openBackup(true);
+      return;
+    }
+    case "error": {
+      if (mode === "register" || mode === "restore") {
+        $("welcome-error").textContent = `error: ${f.error}`;
+        me = null;
+        mode = null;
+        disconnect();
+        setStatus("offline");
+        return;
+      }
+      if (f.error === "login failed") {
+        setStatus("the relay does not recognise this account", true);
+        mode = null;
+        disconnect();
+        return;
+      }
+      if (["invite", "accept", "decline", "cancel"].includes(f.for)) sideMsg(`error: ${f.error}`, true);
+      else if (current) logLine("bad", `relay: ${f.error}`);
+      return;
+    }
+    case "invite":
+      invitesIn.set(f.from.username, f.from);
+      renderSide();
+      sideMsg(`invite from ${f.from.username}`);
+      return;
+    case "invited":
+      invitesOut.add(f.to);
+      renderSide();
+      sideMsg(`invite sent to ${f.to}`);
+      return;
+    case "invite-gone":
+      invitesIn.delete(f.from);
+      renderSide();
+      return;
+    case "invite-declined":
+      invitesOut.delete(f.to);
+      renderSide();
+      return;
+    case "contact":
+      invitesIn.delete(f.peer.username);
+      invitesOut.delete(f.peer.username);
+      await addContact(f.conv, f.peer, true);
+      renderSide();
+      sideMsg(`${f.peer.username} is now a contact`);
+      return;
+    case "history": {
+      const c = byConv(f.conv);
+      if (!c) return;
+      c.messages = [];
+      c.seen = new Set();
+      c.loaded = true;
+      for (const m of f.messages) await receive(c, m, false);
+      if (current === c.peer.username) renderLog();
+      return;
+    }
+    case "msg": {
+      const c = byConv(f.conv);
+      if (!c || !c.loaded) {
+        if (c) c.unread++;
+        renderSide();
+        return;
+      }
+      await receive(c, f, true);
+      return;
+    }
+    case "burned": {
+      const c = byConv(f.conv);
+      if (!c) return;
+      contacts.delete(c.peer.username);
+      renderSide();
+      if (current === c.peer.username) {
+        $("log").replaceChildren();
+        logLine("sys", `conversation burned by ${f.by === me.username ? "you" : f.by}. every stored message was deleted from the relay.`);
+        $("text").disabled = true;
+        $("composer").querySelector("button").disabled = true;
+        $("verify-btn").disabled = true;
+        $("burn-btn").disabled = true;
+      }
+      return;
+    }
+  }
+}
+
+// ---------- contacts and keys ----------
+const byConv = (id) => [...contacts.values()].find((c) => c.conv === id);
+
+async function addContact(conv, peer, isNew) {
+  const c = { conv, peer, status: "ok", key: null, messages: [], seen: new Set(), unread: 0, loaded: false };
+  const fp = await fingerprint(peer);
+  if (!pins[peer.username]) {
+    pins[peer.username] = fp; // first time we see this person: remember their key
+    await store.put("pins", pins);
+  } else if (pins[peer.username] !== fp) {
+    c.status = "changed"; // the relay is handing out a different key than before
+  }
+  if ((await convIdFor(me.username, peer.username)) !== conv) c.status = "changed";
+  if (c.status === "ok") c.key = await conversationKey(me, peer);
+  if (isNew) c.unread = 0;
+  contacts.set(peer.username, c);
+}
+
+async function receive(c, wire, live) {
+  if (c.status !== "ok") return;
+  let msg;
+  try {
+    msg = await open(c.key, wire, wire.from);
+  } catch {
+    c.messages.push({ bad: true });
+    if (live && current === c.peer.username) logLine("bad", "a message failed to decrypt (tampered or not for you).");
+    return;
+  }
+  if (c.seen.has(msg.id)) return; // replay or duplicate
+  c.seen.add(msg.id);
+  c.messages.push(msg);
+  if (!live) return;
+  const open_ = current === c.peer.username;
+  if (open_) renderMsg(msg);
+  if (msg.from !== me.username && (!open_ || document.hidden)) {
+    c.unread++;
+    renderSide();
+  }
+}
+
+// ---------- rendering ----------
+function renderSide() {
+  const inList = $("invites-in");
+  inList.replaceChildren();
+  for (const u of invitesIn.values()) {
+    const li = el("li");
+    const acc = el("button", "", "[ y ]");
+    acc.title = `accept ${u.username}`;
+    acc.onclick = () => send({ t: "accept", from: u.username });
+    const dec = el("button", "warn", "[ n ]");
+    dec.title = `decline ${u.username}`;
+    dec.onclick = () => send({ t: "decline", from: u.username });
+    li.append(el("span", "name", u.username), acc, dec);
+    inList.append(li);
+  }
+  if (!invitesIn.size) inList.append(el("li", "empty"));
+  $("in-count").textContent = invitesIn.size ? `(${invitesIn.size})` : "";
+
+  const outList = $("invites-out");
+  outList.replaceChildren();
+  for (const name of invitesOut) {
+    const li = el("li");
+    const x = el("button", "dim-btn", "[ x ]");
+    x.title = `cancel invite to ${name}`;
+    x.onclick = () => send({ t: "cancel", to: name });
+    li.append(el("span", "name dim", `${name} …waiting`), x);
+    outList.append(li);
+  }
+  if (!invitesOut.size) outList.append(el("li", "empty"));
+
+  const list = $("contacts");
+  list.replaceChildren();
+  for (const c of contacts.values()) {
+    const li = el("li");
+    const b = el("button", `contact${current === c.peer.username ? " active" : ""}`);
+    const flag =
+      c.status !== "ok" ? el("span", "flag bad", "!!") :
+      verified[c.peer.username] === pins[c.peer.username] ? el("span", "flag ok", "✓") :
+      el("span", "flag", "?");
+    flag.title = c.status !== "ok" ? "key changed" : flag.textContent === "✓" ? "verified" : "not verified yet";
+    b.append(flag, el("span", "name", c.peer.username));
+    if (c.unread) b.append(el("span", "unread", `*${c.unread}`));
+    b.onclick = () => openChat(c.peer.username);
+    li.append(b);
+    list.append(li);
+  }
+  if (!contacts.size) list.append(el("li", "empty"));
+}
+
+function showChat(name) {
+  current = name;
+  $("chat-empty").hidden = !!name;
+  $("chat-open").hidden = !name;
+  $("app").classList.toggle("chatting", !!name);
+}
+
+function openChat(name) {
+  const c = contacts.get(name);
+  if (!c) return;
+  showChat(name);
+  c.unread = 0;
+  $("peer-name").textContent = name;
+  const ok = c.status === "ok";
+  const isVerified = ok && verified[name] === pins[name];
+  $("peer-badge").textContent = !ok ? "[key changed]" : isVerified ? "[verified]" : "[unverified]";
+  $("peer-badge").className = `small ${!ok ? "bad" : isVerified ? "ok" : "dim"}`;
+  $("key-warning").hidden = ok;
+  for (const id of ["text", "verify-btn", "burn-btn"]) $(id).disabled = false;
+  $("text").disabled = !ok;
+  $("composer").querySelector("button").disabled = !ok;
+  renderSide();
+  if (ok && !c.loaded) {
+    $("log").replaceChildren();
+    logLine("sys", "loading…");
+    send({ t: "history", conv: c.conv });
+  } else renderLog();
+  if (ok) $("text").focus();
+}
+
+function renderLog() {
+  const c = contacts.get(current);
   $("log").replaceChildren();
-  seen = new Set();
-  const secret = location.hash.slice(1);
-  $("home-error").textContent = "";
-  if (!secret) {
-    show("home");
-    return;
+  if (!c) return;
+  logLine("sys", `-- start of conversation with ${c.peer.username}. end-to-end encrypted. --`);
+  for (const m of c.messages) {
+    if (m.bad) logLine("bad", "a message failed to decrypt (tampered or not for you).");
+    else renderMsg(m);
   }
-  try {
-    room = await openRoom(secret);
-  } catch {
-    show("home");
-    $("home-error").textContent = "That room link is broken or incomplete.";
-    return;
-  }
-  show("chat");
-  $("text").focus();
-  connect();
 }
 
-async function send() {
+function renderMsg(msg) {
+  const mine = msg.from === me.username;
+  const li = el("li", mine ? "mine" : "");
+  const t = new Date(msg.ts);
+  const hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  li.append(el("span", "ts", `[${hhmm}] `), el("span", "who", `<${mine ? "you" : msg.from}> `), document.createTextNode(msg.text));
+  $("log").append(li);
+  li.scrollIntoView({ block: "end" });
+}
+
+function logLine(cls, text) {
+  const li = el("li", cls, text);
+  $("log").append(li);
+  li.scrollIntoView({ block: "end" });
+}
+
+// ---------- actions ----------
+async function sendMessage() {
+  const c = contacts.get(current);
   const text = $("text").value.trim();
-  if (!text) return;
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    note("Not connected, message not sent.");
-    return;
-  }
-  const nick = $("nick").value.trim().slice(0, LIMITS.nick) || "anon";
-  const msg = { v: 1, id: randomId(), nick, text: text.slice(0, LIMITS.text), ts: Date.now() };
+  if (!c || !text || c.status !== "ok") return;
+  const msg = { v: 2, id: randomId(), from: me.username, text: text.slice(0, LIMITS.text), ts: Date.now() };
   try {
-    const wire = await seal(room, msg);
-    mine.add(msg.id);
-    ws.send(JSON.stringify(wire));
+    const wire = await seal(c.key, msg);
+    if (!send({ t: "send", conv: c.conv, ...wire })) {
+      logLine("bad", "not connected. message not sent.");
+      return;
+    }
     $("text").value = "";
+    autosize();
   } catch (err) {
-    note(`Not sent: ${err.message}`);
+    logLine("bad", `not sent: ${err.message}`);
   }
 }
 
-$("create").addEventListener("click", () => {
-  location.hash = newRoomSecret(); // triggers hashchange → start()
-});
-
-$("leave").addEventListener("click", () => {
-  history.replaceState(null, "", location.pathname);
-  start();
-});
-
-$("copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(location.href);
-    $("copy").textContent = "Copied";
-  } catch {
-    $("copy").textContent = "Copy failed: copy the address bar";
+$("register-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("welcome-error").textContent = "";
+  const name = $("reg-name").value.trim().toLowerCase();
+  if (!USERNAME.test(name)) {
+    $("welcome-error").textContent = "error: username must be 3-20 characters: a-z, 0-9 or _";
+    return;
   }
-  setTimeout(() => ($("copy").textContent = "Copy invite link"), 2000);
+  me = await newIdentity(name);
+  pins = {};
+  verified = {};
+  connect("register");
+});
+
+$("restore-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("welcome-error").textContent = "";
+  const file = $("restore-file").files[0];
+  if (!file) return;
+  try {
+    const r = await importBackup(await file.text(), $("restore-pass").value);
+    me = r.identity;
+    pins = r.pins;
+    verified = {};
+  } catch (err) {
+    $("welcome-error").textContent = `error: ${err.message}`;
+    return;
+  }
+  $("restore-pass").value = "";
+  connect("restore");
+});
+
+$("invite-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const to = $("invite-name").value.trim().toLowerCase();
+  if (!USERNAME.test(to)) return sideMsg("error: not a valid username", true);
+  if (send({ t: "invite", to })) $("invite-name").value = "";
+  else sideMsg("error: not connected", true);
 });
 
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
-  send();
+  sendMessage();
 });
 
+function autosize() {
+  const t = $("text");
+  t.style.height = "auto";
+  t.style.height = `${t.scrollHeight}px`;
+}
+$("text").addEventListener("input", autosize);
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    send();
+    sendMessage();
   }
 });
-
 $("text").maxLength = LIMITS.text;
-$("nick").maxLength = LIMITS.nick;
-try {
-  $("nick").value = localStorage.getItem("closed-door-nick") || "";
-} catch {}
-$("nick").addEventListener("change", () => {
-  try {
-    localStorage.setItem("closed-door-nick", $("nick").value.trim());
-  } catch {}
+
+$("back-btn").addEventListener("click", () => {
+  showChat(null);
+  renderSide();
 });
 
-window.addEventListener("hashchange", start);
-start();
+$("burn-btn").addEventListener("click", () => {
+  const c = contacts.get(current);
+  if (!c) return;
+  const sure = confirm(
+    `burn the conversation with ${c.peer.username}?\n\n` +
+      "the relay deletes every stored message and removes the contact for both of you. " +
+      "this cannot be undone. anything either of you already saved stays saved.",
+  );
+  if (sure) send({ t: "burn", conv: c.conv });
+});
+
+$("verify-btn").addEventListener("click", async () => {
+  const c = contacts.get(current);
+  if (!c) return;
+  $("verify-peer").textContent = c.peer.username;
+  $("verify-peer2").textContent = c.peer.username;
+  $("safety-number").textContent = (await safetyNumber(me, c.peer)).replace(/ (?=\d{5} \d{5}$)/, "\n");
+  $("verify-mark").disabled = c.status !== "ok";
+  $("verify-dlg").showModal();
+});
+$("verify-mark").addEventListener("click", async () => {
+  const name = current;
+  verified[name] = pins[name];
+  await store.put("verified", verified);
+  $("verify-dlg").close();
+  openChat(name);
+});
+$("verify-close").addEventListener("click", () => $("verify-dlg").close());
+
+function openBackup(afterSignup) {
+  $("backup-intro").textContent = afterSignup
+    ? "account created. back it up now: if this browser's data is cleared, a backup is the only way back in."
+    : "downloads your private keys, encrypted with a passphrase. you need this file to use your account on another device, or after clearing this browser.";
+  $("backup-err").textContent = "";
+  $("backup-form").reset();
+  $("backup-dlg").showModal();
+}
+$("backup-btn").addEventListener("click", () => openBackup(false));
+$("backup-close").addEventListener("click", () => $("backup-dlg").close());
+$("backup-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const p1 = $("bk-pass").value;
+  if (p1 !== $("bk-pass2").value) {
+    $("backup-err").textContent = "passphrases do not match";
+    return;
+  }
+  $("backup-err").textContent = "encrypting…";
+  const blob = new Blob([await exportBackup(me, pins, p1)], { type: "application/json" });
+  const a = el("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `closed-door-${me.username}.backup.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $("backup-dlg").close();
+  sideMsg("backup downloaded. keep it somewhere safe.");
+});
+
+$("logout-btn").addEventListener("click", async () => {
+  const sure = confirm(
+    "log out and remove your account from this browser?\n\n" +
+      "without a backup file you can never use this account again.",
+  );
+  if (!sure) return;
+  mode = null;
+  disconnect();
+  await store.del("account");
+  await store.del("pins");
+  await store.del("verified");
+  me = null;
+  pins = {};
+  verified = {};
+  contacts.clear();
+  invitesIn.clear();
+  invitesOut.clear();
+  showChat(null);
+  setStatus("offline");
+  view("welcome");
+});
+
+// ---------- start ----------
+(async () => {
+  try {
+    me = (await store.get("account")) || null;
+    pins = (await store.get("pins")) || {};
+    verified = (await store.get("verified")) || {};
+  } catch {
+    me = null;
+    $("welcome-error").textContent = "error: this browser blocks storage (private mode?). the account cannot be kept.";
+  }
+  if (me) {
+    view("app");
+    $("me-name").textContent = me.username;
+    renderSide();
+    showChat(null);
+    connect("login");
+  } else {
+    view("welcome");
+  }
+})();

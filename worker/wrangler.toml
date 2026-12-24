@@ -8,10 +8,11 @@ workers_dev = true
 ALLOWED_ORIGINS = "https://eggmcflurry.github.io"
 
 [[durable_objects.bindings]]
-name = "ROOMS"
-class_name = "Room"
+name = "HUB"
+class_name = "Hub"
 
 # SQLite-backed Durable Objects are the kind available on the free plan.
+# (Never deployed with the old Room class, so v1 can be rewritten.)
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["Room"]
+new_sqlite_classes = ["Hub"]

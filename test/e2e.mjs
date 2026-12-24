@@ -2,7 +2,10 @@
 // End-to-end test against a running relay (`wrangler dev` in ../worker).
 // Uses the same crypto module as the website.
 // Usage: node test/e2e.mjs [ws://localhost:8787]
-import { newRoomSecret, open, openRoom, randomId, seal } from "../docs/crypto.js";
+import {
+  convIdFor, conversationKey, exportBackup, importBackup, newIdentity, open,
+  randomId, safetyNumber, seal, signChallenge,
+} from "../docs/crypto.js";
 
 const RELAY = process.argv[2] || "ws://localhost:8787";
 const ORIGIN = "http://localhost:8000";
@@ -13,131 +16,274 @@ function check(name, ok, detail = "") {
   if (!ok) failed++;
 }
 
-// Connects and returns a socket plus a queue of parsed incoming frames and raw strings.
-function connect(roomId, origin = ORIGIN) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${RELAY}/room/${roomId}`, { headers: { Origin: origin } });
-    const frames = [];
-    const raw = [];
-    const waiters = [];
-    ws.onmessage = (e) => {
-      raw.push(e.data);
-      frames.push(JSON.parse(e.data));
-      // Take the current waiters first: an unsatisfied one re-queues itself.
-      for (const w of waiters.splice(0)) w();
-    };
-    ws.onopen = () => resolve({ ws, frames, raw, next: (n) => waitFor(frames, waiters, n) });
+// A test client: one WebSocket, a log of every frame received.
+async function client(origin = ORIGIN) {
+  const ws = new WebSocket(`${RELAY}/ws`, { headers: { Origin: origin } });
+  const frames = [];
+  const raw = [];
+  const waiters = [];
+  ws.onmessage = (e) => {
+    raw.push(e.data);
+    frames.push(JSON.parse(e.data));
+    for (const w of waiters.splice(0)) w();
+  };
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
     ws.onerror = () => reject(new Error("connect failed"));
   });
+  const c = {
+    ws, frames, raw,
+    send: (obj) => ws.send(typeof obj === "string" ? obj : JSON.stringify(obj)),
+    // Wait for the first frame (after index `from`) matching pred.
+    waitFor(pred, from = 0, ms = 3000) {
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(`timeout; got ${JSON.stringify(frames.slice(from)).slice(0, 300)}`)), ms);
+        const tick = () => {
+          const hit = frames.slice(from).find(pred);
+          if (hit) {
+            clearTimeout(t);
+            resolve(hit);
+          } else waiters.push(tick);
+        };
+        tick();
+      });
+    },
+    mark: () => frames.length,
+  };
+  c.nonce = (await c.waitFor((f) => f.t === "challenge")).nonce;
+  return c;
 }
 
-function waitFor(frames, waiters, n, ms = 3000) {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`timeout waiting for ${n} frames, have ${frames.length}`)), ms);
-    const tick = () => (frames.length >= n ? (clearTimeout(t), resolve(frames)) : waiters.push(tick));
-    tick();
-  });
+async function register(identity) {
+  const c = await client();
+  c.send({ t: "register", username: identity.username, signPub: identity.signPub, dhPub: identity.dhPub, sig: await signChallenge(identity, c.nonce) });
+  const r = await c.waitFor((f) => f.t === "state" || f.t === "error");
+  return { c, r };
 }
 
-function closed(ws, ms = 3000) {
-  return new Promise((resolve) => {
-    if (ws.readyState === WebSocket.CLOSED) return resolve({ code: "already" });
-    const t = setTimeout(() => resolve({ code: "timeout" }), ms);
-    ws.onclose = (e) => (clearTimeout(t), resolve({ code: e.code, reason: e.reason }));
-  });
+async function login(identity) {
+  const c = await client();
+  c.send({ t: "login", username: identity.username, sig: await signChallenge(identity, c.nonce) });
+  const r = await c.waitFor((f) => f.t === "state" || f.t === "error");
+  return { c, r };
 }
 
-const secret = newRoomSecret();
-const room = await openRoom(secret);
-const PLAIN = "the eagle lands at midnight " + randomId();
+const suffix = randomId().slice(0, 6);
+const alice = await newIdentity(`alice_${suffix}`);
+const bob = await newIdentity(`bob_${suffix}`);
+const eve = await newIdentity(`eve_${suffix}`);
 
-// 1. Two people in a room: A sends, B decrypts.
-const a = await connect(room.roomId);
-const b = await connect(room.roomId);
-await a.next(1);
-await b.next(1);
-check("new room starts with empty history", a.frames[0].type === "history" && a.frames[0].messages.length === 0);
+// --- accounts ---
+const A = await register(alice);
+check("register alice", A.r.t === "state" && A.r.me.username === alice.username);
+const B = await register(bob);
+check("register bob", B.r.t === "state");
+const E = await register(eve);
+check("register eve", E.r.t === "state");
 
-const msg = { v: 1, id: randomId(), nick: "alice", text: PLAIN, ts: Date.now() };
-a.ws.send(JSON.stringify(await seal(room, msg)));
-await b.next(2);
-const got = await open(room, b.frames[1]);
-check("B decrypts A's message", got.text === PLAIN && got.nick === "alice");
-check("relay frames never contain the plaintext", !b.raw.join("").includes("eagle") && !b.raw.join("").includes("alice"));
+const dup = await register({ ...(await newIdentity(alice.username)) });
+check("username taken is refused", dup.r.t === "error" && dup.r.error === "username taken");
 
-// 2. A late joiner gets the encrypted history.
-const c = await connect(room.roomId);
-await c.next(1);
-const hist = c.frames[0].messages;
-check("late joiner receives history", hist.length === 1 && (await open(room, hist[0])).text === PLAIN);
+{
+  const c = await client();
+  const other = await newIdentity(`x_${suffix}`);
+  c.send({ t: "register", username: other.username, signPub: other.signPub, dhPub: other.dhPub, sig: await signChallenge(alice, c.nonce) });
+  const r = await c.waitFor((f) => f.t === "state" || f.t === "error");
+  check("register with someone else's signature refused", r.t === "error" && r.error === "bad signature");
+}
 
-// 3. Someone with a different link cannot read it.
-const other = await openRoom(newRoomSecret());
-let wrongKeyFails = false;
+{
+  // Eve tries to log in as alice with her own key.
+  const c = await client();
+  c.send({ t: "login", username: alice.username, sig: await signChallenge(eve, c.nonce) });
+  const r = await c.waitFor((f) => f.t === "state" || f.t === "error");
+  check("login with wrong key refused", r.t === "error" && r.error === "login failed");
+}
+
+{
+  // A captured login signature cannot be replayed on a new connection.
+  const c1 = await client();
+  const sig = await signChallenge(alice, c1.nonce);
+  const c2 = await client();
+  c2.send({ t: "login", username: alice.username, sig });
+  const r = await c2.waitFor((f) => f.t === "state" || f.t === "error");
+  check("replayed login signature refused", r.t === "error");
+  c1.ws.close();
+  c2.ws.close();
+}
+
+{
+  const c = await client();
+  c.send({ t: "invite", to: bob.username });
+  const r = await c.waitFor((f) => f.t === "error");
+  check("actions before sign-in refused", r.error === "sign in first");
+  c.ws.close();
+}
+
+const A2 = await login(alice);
+check("login with right key works (second device)", A2.r.t === "state" && A2.r.me.username === alice.username);
+
+// --- invites ---
+let m = B.c.mark();
+A.c.send({ t: "invite", to: bob.username });
+const inv = await B.c.waitFor((f) => f.t === "invite", m);
+check("bob is notified of alice's invite", inv.from.username === alice.username && inv.from.dhPub === alice.dhPub);
+
+A.c.send({ t: "invite", to: "nobody_" + suffix });
+check("invite to unknown user refused", (await A.c.waitFor((f) => f.t === "error" && f.for === "invite")).error === "no user with that name");
+
+{
+  const c = await client();
+  c.send({ t: "accept", from: alice.username });
+  const r = await c.waitFor((f) => f.t === "error");
+  check("accept without signing in refused", r.error === "sign in first");
+  c.ws.close();
+}
+m = E.c.mark();
+E.c.send({ t: "accept", from: alice.username });
+check("eve (signed in) cannot accept an invite meant for bob", (await E.c.waitFor((f) => f.t === "error", m)).error === "no such invite");
+
+const mA = A.c.mark();
+const mB = B.c.mark();
+B.c.send({ t: "accept", from: alice.username });
+const cA = await A.c.waitFor((f) => f.t === "contact", mA);
+const cB = await B.c.waitFor((f) => f.t === "contact", mB);
+const convId = await convIdFor(alice.username, bob.username);
+check("accept makes them contacts on both sides", cA.peer.username === bob.username && cB.peer.username === alice.username);
+check("relay conversation ID matches the client's own", cA.conv === convId && cB.conv === convId);
+
+// --- messages ---
+const kA = await conversationKey(alice, cA.peer);
+const kB = await conversationKey(bob, cB.peer);
+const PLAIN = "meet at the old bridge " + randomId();
+m = B.c.mark();
+const mA2 = A2.c.mark();
+A.c.send({ t: "send", conv: convId, ...(await seal(kA, { v: 2, id: randomId(), from: alice.username, text: PLAIN, ts: Date.now() })) });
+const got = await B.c.waitFor((f) => f.t === "msg", m);
+const plain = await open(kB, got, got.from);
+check("bob decrypts alice's message", plain.text === PLAIN && got.from === alice.username);
+const got2 = await A2.c.waitFor((f) => f.t === "msg", mA2);
+check("alice's other device gets it too", (await open(kA, got2, got2.from)).text === PLAIN);
+check("relay frames never contain the plaintext", !B.c.raw.join("").includes("old bridge"));
+
+// Eve, a stranger, cannot read or write the conversation.
+m = E.c.mark();
+E.c.send({ t: "history", conv: convId });
+check("eve cannot fetch their history", (await E.c.waitFor((f) => f.t === "error", m)).error === "no such conversation");
+m = E.c.mark();
+E.c.send({ t: "send", conv: convId, iv: "A".repeat(16), ct: "AAAA" });
+check("eve cannot post into their conversation", (await E.c.waitFor((f) => f.t === "error", m)).error === "no such conversation");
+
+// Eve's own key cannot decrypt it, even with the ciphertext.
+const kE = await conversationKey(eve, { username: bob.username, dhPub: bob.dhPub, signPub: bob.signPub });
+let eveFails = false;
 try {
-  await open({ ...other, aad: room.aad }, b.frames[1]);
+  await open({ ...kE, aad: kB.aad, members: kB.members }, got);
 } catch {
-  wrongKeyFails = true;
+  eveFails = true;
 }
-check("wrong key cannot decrypt", wrongKeyFails);
+check("eve's key cannot decrypt a stolen ciphertext", eveFails);
 
-// 4. Tampering is detected.
-const t = { ...b.frames[1] };
-const flip = t.ct[10] === "A" ? "B" : "A";
-t.ct = t.ct.slice(0, 10) + flip + t.ct.slice(11);
+// Relay lies about the sender.
+let spoofFails = false;
+try {
+  await open(kB, got, bob.username);
+} catch {
+  spoofFails = true;
+}
+check("relay mislabelling the sender is detected", spoofFails);
+
+// Tampering
+const t = { ...got, ct: got.ct.slice(0, 10) + (got.ct[10] === "A" ? "B" : "A") + got.ct.slice(11) };
 let tamperFails = false;
 try {
-  await open(room, t);
+  await open(kB, t, t.from);
 } catch {
   tamperFails = true;
 }
 check("tampered ciphertext is rejected", tamperFails);
 
-// 5. Moving a ciphertext to another room is detected (roomId is bound as AAD).
-let movedFails = false;
+// History
+m = B.c.mark();
+B.c.send({ t: "history", conv: convId });
+const hist = await B.c.waitFor((f) => f.t === "history", m);
+check("history returns the stored message", hist.messages.length === 1 && (await open(kB, hist.messages[0], hist.messages[0].from)).text === PLAIN);
+
+// Padding
+const s1 = await seal(kA, { v: 2, id: randomId(), from: alice.username, text: "hi", ts: 1 });
+const s2 = await seal(kA, { v: 2, id: randomId(), from: alice.username, text: "x".repeat(150), ts: 1 });
+check("padding hides short-message length", s1.ct.length === s2.ct.length, `${s1.ct.length} vs ${s2.ct.length}`);
+
+// Safety numbers agree only with the real keys.
+const snA = await safetyNumber(alice, cA.peer);
+const snB = await safetyNumber(bob, cB.peer);
+const snFake = await safetyNumber(alice, { ...cA.peer, dhPub: eve.dhPub });
+check("safety numbers match on both sides", snA === snB, snA);
+check("a swapped key gives a different safety number", snA !== snFake);
+
+// Backup round trip
+const file = await exportBackup(alice, { [bob.username]: "pin" }, "correct horse battery");
+let wrongPass = false;
 try {
-  await open({ ...room, aad: other.aad }, b.frames[1]);
-} catch {
-  movedFails = true;
+  await importBackup(file, "wrong passphrase");
+} catch (e) {
+  wrongPass = e.message === "wrong passphrase or damaged file";
 }
-check("ciphertext bound to its room", movedFails);
+check("backup refuses the wrong passphrase", wrongPass);
+const restored = await importBackup(file, "correct horse battery");
+const R = await login(restored.identity);
+check("restored backup can log in", R.r.t === "state" && R.r.me.username === alice.username);
+const kR = await conversationKey(restored.identity, cA.peer);
+check("restored backup decrypts old messages", (await open(kR, got, got.from)).text === PLAIN);
+check("backup file does not contain the private key in clear", !file.includes(JSON.stringify((await crypto.subtle.exportKey("jwk", alice.dhPriv)).d)));
 
-// 6. Padding hides short-message lengths.
-const s1 = await seal(room, { ...msg, id: randomId(), text: "hi" });
-const s2 = await seal(room, { ...msg, id: randomId(), text: "x".repeat(150) });
-check("padding: 'hi' and 150 chars give same ciphertext size", s1.ct.length === s2.ct.length, `${s1.ct.length} vs ${s2.ct.length}`);
+// --- burn ---
+m = B.c.mark();
+const mA3 = A.c.mark();
+A.c.send({ t: "burn", conv: convId });
+const bB = await B.c.waitFor((f) => f.t === "burned", m);
+await A.c.waitFor((f) => f.t === "burned", mA3);
+check("burn notifies both", bB.conv === convId && bB.by === alice.username);
+m = B.c.mark();
+B.c.send({ t: "history", conv: convId });
+check("burned conversation is gone", (await B.c.waitFor((f) => f.t === "error", m)).error === "no such conversation");
+const B2 = await login(bob);
+check("burned contact no longer in state", !B2.r.contacts.some((c) => c.conv === convId));
+m = A.c.mark();
+A.c.send({ t: "invite", to: bob.username });
+check("they can invite each other again after a burn", (await A.c.waitFor((f) => f.t === "invited" || f.t === "error", m)).t === "invited");
 
-// 7. Other websites are refused.
+// --- abuse ---
 let refused = false;
 try {
-  const evil = await connect(room.roomId, "https://evil.example");
-  evil.ws.close();
+  await client("https://evil.example");
 } catch {
   refused = true;
 }
 check("foreign Origin refused", refused);
 
-// 8. Garbage and oversize frames close the socket.
-const d = await connect(room.roomId);
-await d.next(1);
-d.ws.send("not json");
-const r1 = await closed(d.ws);
-check("garbage frame closes socket", r1.code === 1003, `code ${r1.code}`);
+function closed(ws, ms = 3000) {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve({ code: "timeout" }), ms);
+    ws.onclose = (e) => (clearTimeout(t), resolve({ code: e.code }));
+  });
+}
+{
+  const c = await client();
+  c.send("not json");
+  check("garbage closes the socket", (await closed(c.ws)).code === 1003);
+}
+{
+  const c = await client();
+  c.send("x".repeat(20000));
+  check("oversize frame closes the socket", (await closed(c.ws)).code === 1009);
+}
+{
+  m = E.c.mark();
+  for (let i = 0; i < 35; i++) E.c.send({ t: "history", conv: convId });
+  check("rate limit kicks in", !!(await E.c.waitFor((f) => f.t === "error" && f.error === "slow down", m)));
+}
 
-const e = await connect(room.roomId);
-await e.next(1);
-e.ws.send(JSON.stringify({ iv: "A".repeat(16), ct: "A".repeat(20000) }));
-const r2 = await closed(e.ws);
-check("oversize frame closes socket", r2.code === 1009, `code ${r2.code}`);
-
-// 9. Rate limit.
-const f = await connect(room.roomId);
-await f.next(1);
-const frame = JSON.stringify(await seal(room, { ...msg, id: randomId() }));
-for (let i = 0; i < 25; i++) f.ws.send(frame);
-await f.next(26);
-check("rate limit kicks in after 20 messages", f.frames.slice(1).some((x) => x.type === "error"));
-
-for (const s of [a, b, c, f]) s.ws.close();
+for (const s of [A, A2, B, B2, E, R]) s.c.ws.close();
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 process.exit(failed ? 1 : 0);

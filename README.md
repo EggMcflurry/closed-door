@@ -1,47 +1,70 @@
 # closed-door
 
-Private chat rooms with end-to-end encryption, free to host.
+End-to-end encrypted one-to-one chat with accounts and invites. Free to host.
 
 - `docs/`: the website (plain HTML, CSS and JS, no build step), served by GitHub Pages.
-- `worker/`: the relay, a Cloudflare Worker with one Durable Object per room. It stores and forwards ciphertext only.
+- `worker/`: the relay, a Cloudflare Worker with one Durable Object. It stores usernames,
+  **public** keys, invites, contacts and ciphertext. It cannot read messages.
 - `test/e2e.mjs`: end-to-end tests against a running relay.
 
 ## How it works
 
-1. **Create a room.** Your browser makes a 32-byte random secret and puts it in the link after `#`.
-   Browsers never send the `#` part to any server.
-2. From that secret, HKDF-SHA256 derives two things:
-   - a **room ID**, the only thing the relay ever sees, and
-   - an **AES-256-GCM key**, which encrypts every message (name, text and time) in the browser.
-3. The relay passes the ciphertext to everyone in the room. It keeps the last 200 encrypted
-   messages so latecomers see history, and wipes the room 7 days after its last message.
+1. **Create an account.** Pick a username. Your browser generates two P-256 keypairs and keeps
+   the private halves in IndexedDB:
+   - a signing key (ECDSA): your login. The relay sends a one-time challenge and you sign it.
+     There is no password to guess, leak or phish.
+   - an agreement key (ECDH): used to agree on a secret with each contact.
+2. **Invite someone** by username. They accept or decline.
+3. **Chat.** Both browsers compute the same ECDH secret. HKDF-SHA256 turns it into an
+   AES-256-GCM key for that conversation. Every message (sender, text, time) is encrypted
+   before it leaves the browser and padded to 256-byte blocks to hide its length.
+4. **Verify.** Each conversation has a 30-digit safety number built from both people's public
+   keys. Compare it in person or on a call. If it matches, nobody is in between.
+5. **Burn** deletes every stored message of a conversation from the relay and removes the contact
+   for both people.
 
 All crypto is the browser's built-in WebCrypto. Nothing is home-made.
 
-## Threat model: what this protects and what it does not
+### Key pinning
+
+The first time your browser sees a contact's keys, it remembers them. If the relay later hands
+out different keys for that person, the conversation is marked `!!`, a warning is shown and
+sending is blocked. Keys never legitimately change in this design, so a change means the relay
+(or someone controlling it) is trying to get in between.
+
+## Threat model
 
 Protects against:
-- The relay (Cloudflare, or someone who breaks into the Worker) reading messages.
+- The relay operator (Cloudflare, or whoever breaks into the Worker) reading messages.
 - Someone on the network reading messages.
-- Tampering: a modified or moved ciphertext fails to decrypt and is shown as such.
-- Message length leaking for short messages: plaintext is padded to 256-byte blocks.
+- Tampered, moved or mislabelled messages: they fail to decrypt and are shown as such.
+- Someone logging in as you: that needs your private key, which never leaves your browser.
+- The relay swapping a contact's key *after* first contact (key pinning), or *at* first contact
+  if you compare safety numbers.
 
 Does **not** protect against:
-- **Anyone who has the link.** The link *is* the key. Whoever gets it (chat history, screenshots,
-  browser history, sync) can read the whole room. Share it over a channel you already trust.
-- **A compromised site.** If someone can change the files on GitHub Pages (your GitHub account,
-  this repo), they can ship JavaScript that steals keys. This is true of every web-based E2E app.
-- **Lost keys later.** There is no forward secrecy: a link that leaks later decrypts all stored history.
-- **Impersonation inside a room.** Anyone in the room can type any name.
-- **Metadata.** The relay sees IP addresses, timing, room IDs and roughly how much is sent.
-- **A malicious relay hiding or replaying messages.** It cannot read or forge them, but it can
-  drop, delay or resend old ones (exact duplicates are hidden by the client).
+- **Metadata.** The relay knows every username, who is in contact with whom, when each message
+  was sent and roughly how big it is.
+- **A compromised site.** Whoever can change the files on GitHub Pages (your GitHub account, this
+  repo) can ship JavaScript that steals keys. This is true of every web-based E2E app.
+- **A compromised device.** Malware or a malicious browser extension can read everything.
+- **Lost keys later.** There is no forward secrecy: if a private key leaks later, every message
+  of that account the attacker has stored can be decrypted. Burn removes what the relay keeps,
+  but not copies someone made before.
+- **An unverified first contact.** Until you compare safety numbers, a hostile relay could have
+  given you a fake key from the very start.
+- **The relay dropping, delaying or replaying messages.** It cannot read or forge them, but it can
+  withhold them or resend old ones (exact duplicates are hidden).
+- **Sender clocks.** Message times come from the sender's device and can be wrong or faked by
+  the sender.
+- **Lost browser data without a backup.** The account is gone. Nobody can reset it.
 
 This has not been audited. For conversations where safety matters, use Signal.
 
 ## Run it locally
 
 ```sh
+cp worker/.dev.vars.example worker/.dev.vars
 # terminal 1: the relay on :8787
 cd worker && nix shell nixpkgs#wrangler --command wrangler dev
 # terminal 2: the site on :8000
@@ -50,7 +73,7 @@ cd docs && nix shell nixpkgs#python3 --command python3 -m http.server 8000
 nix shell nixpkgs#nodejs --command node test/e2e.mjs
 ```
 
-Open <http://localhost:8000> in two browser windows.
+Open <http://localhost:8000> in two different browsers (or one normal and one private window).
 
 ## Deploy (free)
 
@@ -61,12 +84,16 @@ Open <http://localhost:8000> in two browser windows.
    nix shell nixpkgs#wrangler --command wrangler deploy
    ```
    It prints a URL such as `https://closed-door.<you>.workers.dev`.
-2. **Point the site at it.** In `docs/config.js`, replace `REPLACE-ME` with your `<you>` subdomain. Commit and push.
-3. **Site.** In the GitHub repo: Settings → Pages → Build and deployment → Source: *Deploy from a branch*,
-   branch `main`, folder `/docs`. The site appears at `https://eggmcflurry.github.io/closed-door/`.
+2. **Point the site at it.** In `docs/config.js`, replace `REPLACE-ME` with your `<you>`
+   subdomain, and in the CSP in `docs/index.html` replace `wss://*.workers.dev` with the exact
+   `wss://closed-door.<you>.workers.dev`. Commit and push.
+3. **Site.** In the GitHub repo: Settings → Pages → Build and deployment → Source:
+   *Deploy from a branch*, branch `main`, folder `/docs`.
+   The site appears at `https://eggmcflurry.github.io/closed-door/`.
 
 `worker/wrangler.toml` only lets that GitHub Pages origin use the relay. Change `ALLOWED_ORIGINS`
 there if the site moves.
 
-Free limits (Cloudflare Workers free plan): 100,000 requests a day. Each message and each
-connection counts, which is plenty for personal use.
+Limits on the free plan: 100,000 Worker requests a day (each WebSocket message counts). The relay
+allows 5 new accounts per IP address per day, keeps the last 200 messages per conversation and
+deletes messages after 30 days. Accounts themselves never expire.

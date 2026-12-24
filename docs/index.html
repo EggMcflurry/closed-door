@@ -7,44 +7,148 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src wss://*.workers.dev ws://localhost:8787; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <title>Closed Door</title>
+  <meta name="color-scheme" content="dark">
+  <title>closed-door</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <main>
-    <section id="home">
-      <h1>Closed Door</h1>
-      <p class="lead">Private rooms with end-to-end encryption. Messages are encrypted in your browser
-        before they leave it. The relay only ever sees scrambled bytes.</p>
-      <button id="create" type="button">Create a private room</button>
-      <p id="home-error" class="error" role="alert"></p>
-      <ul class="facts">
-        <li>The room key lives in the link after <code>#</code>, and browsers never send that part to a server.</li>
-        <li>Anyone with the link can read and write in the room. Share it only through a channel you trust.</li>
-        <li>The relay keeps the last 200 encrypted messages and deletes a room 7 days after its last message.</li>
-      </ul>
+  <!-- ============ not signed in ============ -->
+  <main id="welcome" hidden>
+    <pre class="banner" aria-hidden="true">┌─┐┬  ┌─┐┌─┐┌─┐┌┬┐   ┌┬┐┌─┐┌─┐┬─┐
+│  │  │ │└─┐├┤  ││ ── │││ ││ │├┬┘
+└─┘┴─┘└─┘└─┘└─┘─┴┘   ─┴┘└─┘└─┘┴└─</pre>
+    <h1 class="sr-only">closed-door</h1>
+    <p class="dim">end-to-end encrypted chat. your keys are made in this browser and never leave it.</p>
+
+    <section class="box">
+      <h2>&gt; create account</h2>
+      <form id="register-form" class="row">
+        <label for="reg-name" class="prompt">username:</label>
+        <input id="reg-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20"
+               pattern="[a-z0-9_]{3,20}" placeholder="3-20 chars: a-z 0-9 _" required>
+        <button type="submit">[ create ]</button>
+      </form>
+      <p class="dim small">no password. your browser holds a private key; that key is your login.</p>
     </section>
 
-    <section id="chat" hidden>
-      <header>
-        <div>
-          <h1>Closed Door</h1>
-          <p id="status" aria-live="polite"></p>
+    <section class="box">
+      <h2>&gt; restore from backup</h2>
+      <form id="restore-form" class="stack">
+        <input id="restore-file" type="file" accept=".json,application/json" required aria-label="backup file">
+        <div class="row">
+          <label for="restore-pass" class="prompt">passphrase:</label>
+          <input id="restore-pass" type="password" autocomplete="off" required>
+          <button type="submit">[ restore ]</button>
         </div>
-        <div class="actions">
-          <button id="copy" type="button">Copy invite link</button>
-          <button id="leave" type="button" class="secondary">Leave</button>
-        </div>
-      </header>
-      <ul id="log" aria-live="polite"></ul>
-      <form id="composer">
-        <input id="nick" placeholder="Your name" autocomplete="off" aria-label="Your name">
-        <textarea id="text" rows="2" placeholder="Write a message. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
-        <button type="submit">Send</button>
       </form>
     </section>
+
+    <p id="welcome-error" class="err" role="alert"></p>
+
+    <section class="facts dim small">
+      <h2>&gt; cat /etc/threat-model</h2>
+      <ul>
+        <li>the relay sees usernames, who is in contact with whom, and when. never message content.</li>
+        <li>lose this browser's data without a backup and the account is gone. nobody can reset it.</li>
+        <li>compare safety numbers with a contact (in person or on a call) to be sure no one is in between.</li>
+        <li>messages are deleted from the relay after 30 days, or immediately when a contact is burned.</li>
+      </ul>
+    </section>
   </main>
+
+  <!-- ============ signed in ============ -->
+  <main id="app" hidden>
+    <aside id="side">
+      <div class="whoami">
+        <span class="dim">user@closed-door:~$</span> <strong id="me-name"></strong>
+      </div>
+      <div class="row tight">
+        <button id="backup-btn" type="button">[ backup ]</button>
+        <button id="logout-btn" type="button" class="warn">[ log out ]</button>
+      </div>
+
+      <h2>&gt; invite</h2>
+      <form id="invite-form" class="row">
+        <input id="invite-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="20"
+               placeholder="username" aria-label="username to invite" required>
+        <button type="submit">[ send ]</button>
+      </form>
+      <p id="side-msg" class="small" role="status"></p>
+
+      <h2>&gt; invites <span id="in-count" class="dim"></span></h2>
+      <ul id="invites-in" class="list"></ul>
+
+      <h2>&gt; pending</h2>
+      <ul id="invites-out" class="list"></ul>
+
+      <h2>&gt; contacts</h2>
+      <ul id="contacts" class="list"></ul>
+    </aside>
+
+    <section id="chat">
+      <div id="chat-empty" class="dim">
+        <p>no conversation open.</p>
+        <p>invite someone by username, or pick a contact.</p>
+      </div>
+      <div id="chat-open" hidden>
+        <header id="chat-head">
+          <button id="back-btn" type="button" class="only-narrow">[ &lt; ]</button>
+          <span class="dim">#</span><strong id="peer-name"></strong>
+          <span id="peer-badge" class="small"></span>
+          <span class="spacer"></span>
+          <button id="verify-btn" type="button">[ verify ]</button>
+          <button id="burn-btn" type="button" class="warn">[ burn ]</button>
+        </header>
+        <p id="key-warning" class="alert" hidden>
+          !! WARNING: the relay sent a different key for this contact than before.
+          someone may be trying to read your messages. sending is blocked.
+          check with them over another channel.
+        </p>
+        <ol id="log" aria-live="polite"></ol>
+        <form id="composer">
+          <label for="text" class="prompt">&gt;</label>
+          <textarea id="text" rows="1" placeholder="type a message. enter sends, shift+enter = new line" aria-label="message"></textarea>
+          <button type="submit">[ send ]</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer id="statusbar">
+    <span id="status">offline</span>
+    <span class="dim">e2e: ECDH P-256 · AES-256-GCM</span>
+  </footer>
+
+  <!-- ============ dialogs ============ -->
+  <dialog id="verify-dlg">
+    <h2>&gt; verify <span id="verify-peer"></span></h2>
+    <p>you and <span id="verify-peer2"></span> should see the same number. compare it in person or on a call,
+      not over this chat.</p>
+    <pre id="safety-number" class="big"></pre>
+    <p class="dim small">if the numbers differ, someone is in between. do not trust this conversation.</p>
+    <div class="row">
+      <button id="verify-mark" type="button">[ numbers match: mark verified ]</button>
+      <button id="verify-close" type="button" class="dim-btn">[ close ]</button>
+    </div>
+  </dialog>
+
+  <dialog id="backup-dlg">
+    <h2>&gt; backup account</h2>
+    <p id="backup-intro">downloads your private keys, encrypted with a passphrase. you need this file to use
+      your account on another device, or after clearing this browser.</p>
+    <form id="backup-form" class="stack">
+      <div class="row"><label for="bk-pass" class="prompt">passphrase:</label>
+        <input id="bk-pass" type="password" autocomplete="new-password" minlength="10" required></div>
+      <div class="row"><label for="bk-pass2" class="prompt">again:</label>
+        <input id="bk-pass2" type="password" autocomplete="new-password" minlength="10" required></div>
+      <p id="backup-err" class="err small"></p>
+      <div class="row">
+        <button type="submit">[ download backup ]</button>
+        <button id="backup-close" type="button" class="dim-btn">[ later ]</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

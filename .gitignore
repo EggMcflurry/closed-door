@@ -1,2 +1,4 @@
 node_modules/
 worker/.wrangler/
+# local wrangler settings; copy from .dev.vars.example. Secrets would go here.
+worker/.dev.vars

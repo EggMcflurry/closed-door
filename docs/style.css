@@ -25,7 +25,6 @@
   --blue: #729fcf;    /* paths */
   --yellow: #fce94f;
   --red: #ef2929;
-  --orange: #e95420;  /* Ubuntu orange */
   --font: "Ubuntu Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
 }
@@ -68,10 +67,7 @@ body {
   color: #dddddd;
   user-select: none;
 }
-.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: calc(100% - 100px); }
-.winbtns { position: absolute; right: 12px; display: flex; gap: 8px; }
-.winbtns i { width: 14px; height: 14px; border-radius: 50%; background: #4a4a4a; }
-.winbtns i.close { background: var(--orange); }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
 /* ---------- text ---------- */
 h1, h2 { font-size: 1em; font-weight: 700; margin: 16px 0 6px; }
@@ -204,7 +200,6 @@ dialog button.dim-btn { color: var(--fg); border-color: var(--dim); }
   body { padding: 0; }
   .window { border-radius: 0; box-shadow: none; }
   .titlebar { height: 32px; }
-  .winbtns { display: none; } /* decorative; on a phone they look tappable */
   #app:not([hidden]) { grid-template-columns: 1fr; }
   #side { border-right: 0; }
   #app.chatting #side { display: none; }
